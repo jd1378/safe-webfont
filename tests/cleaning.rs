@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use harfrust::{Buffer, Font, ShapeOptions, ShaperFont, shape};
 use safe_webfont::{Error, Options, Webfont, clean};
 use write_fonts::FontBuilder;
+use write_fonts::read::tables::cmap::CmapSubtable;
 use write_fonts::read::tables::glyf::{CurvePoint, Glyph};
 use write_fonts::read::types::{GlyphId, Tag};
 use write_fonts::read::{FontRef, TableProvider};
@@ -237,6 +238,44 @@ fn characters_have_the_glyphs_that_browsers_would_take() {
     // Pictures on the keys of a keyboard.
     let pictures = characters(3, 0, &[('\u{f041}', 5), ('\u{f0e9}', 6)]);
     assert_eq!(shown(&[pictures], "Aé\u{f041}"), [5, 6, 5]);
+}
+
+#[test]
+fn characters_keep_the_forms_that_a_selector_gives_them() {
+    // "A" and the next three letters look as usual with the first selector. With the second, "B" and "Z" have others.
+    let [first, second] = [0xfe00_u32, 0xe0100].map(|selector| selector.to_be_bytes()[1..].to_vec());
+    let long = |number: u32| number.to_be_bytes().to_vec();
+    let usual = [long(1), vec![0, 0, b'A', 3]].concat();
+    let special = [long(2), vec![0, 0, b'B', 0, 20, 0, 0, b'Z', 0, 21]].concat();
+    let records = [first, long(32), long(0), second, long(0), long(32 + usual.len() as u32)].concat();
+    let length = 32 + usual.len() + special.len();
+    let selectors = [words(&[14]), long(length as u32), long(2), records, usual, special].concat();
+    let letters: Vec<_> = ('A'..='Z').zip(1..).collect();
+    let font = with(&[(b"cmap", cmap(&[(words(&[0, 5]), selectors), characters(3, 10, &letters)]))]);
+    let old = FontRef::new(&font).unwrap();
+    let text = "A\u{fe00}B\u{fe00}B\u{e0100}Z\u{e0100}C\u{e0100}";
+    let glyphs = |font: &[u8]| places(font, text).iter().map(|place| place.0).collect::<Vec<_>>();
+    assert!(glyphs(&font).contains(&20) && glyphs(&font).contains(&21), "otherwise this test shows nothing");
+
+    let (all, new) = cleaned(&font, &Options::new());
+    assert_eq!(places(&font, text), places(&new, text));
+    let variant = |font: &FontRef, letter: char| {
+        let cmap = font.cmap().unwrap();
+        let mut tables = cmap.encoding_records().iter().map(|record| record.subtable(cmap.offset_data()).unwrap());
+        tables.find_map(|table| match table {
+            CmapSubtable::Format14(table) => Some(table.map_variant(letter, '\u{fe00}')),
+            _ => None,
+        })
+    };
+    for letter in 'A'..='F' {
+        assert_eq!(variant(&old, letter), variant(&FontRef::new(&new).unwrap(), letter), "{letter}");
+    }
+    assert!(cleaned(&all.woff2, &Options::new()).0 == all);
+
+    let (_, new) = cleaned(&font, &Options::new().keep(['B']));
+    let new = FontRef::new(&new).unwrap();
+    assert_eq!(outline(&old, 20), outline(&new, 20));
+    assert_eq!(outline(&new, 21), (Vec::new(), 0), "nothing leads to this one");
 }
 
 /// Old fonts have joined letters, and letters with marks, as characters. They can still have rules for other scripts.

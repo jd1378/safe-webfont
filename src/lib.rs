@@ -34,6 +34,7 @@ mod layout;
 mod letters;
 mod pack;
 mod rebuild;
+mod sequences;
 mod sizes;
 mod unpack;
 mod variations;

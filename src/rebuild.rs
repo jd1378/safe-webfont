@@ -24,6 +24,7 @@ use write_fonts::validate::Validate;
 use write_fonts::{FontBuilder, FontWrite};
 
 use crate::bytes::{Budget, Table};
+use crate::sequences::Sequences;
 use crate::sizes::Sizes;
 use crate::{Error, Webfont, closure, kerning, layout, letters, pack, unpack, variations};
 
@@ -65,7 +66,10 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     check_layout(&font, axes)?;
 
     let characters = characters(&font, keep, u32::from(maxp.num_glyphs))?;
-    let kept = kept_glyphs(&font, &loca, &glyf, characters.values().copied(), u32::from(maxp.num_glyphs))?;
+    let sequences = font.cmap().ok().and_then(|cmap| Sequences::read(&cmap, &characters, maxp.num_glyphs.into()));
+    let sequences = sequences.ok_or(Error::Damaged("cmap"))?;
+    let wanted = characters.values().copied().chain(sequences.glyphs());
+    let kept = kept_glyphs(&font, &loca, &glyf, wanted, u32::from(maxp.num_glyphs))?;
     let mut sizes = Sizes::new(&loca, &glyf);
     let (new_glyf, new_loca, format, movable) = outlines(&loca, &glyf, &kept, u32::from(maxp.num_glyphs), &mut sizes)?;
 
@@ -89,6 +93,9 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     }
     let os2: Os2 = font.os2().map_err(damaged("OS/2"))?.to_owned_table();
     let cmap = Cmap::from_mappings(characters.iter().map(|(character, glyph)| (*character, *glyph)));
+    let mut cmap = cmap.map_err(|_| Error::Damaged("cmap"))?;
+    cmap.encoding_records.extend(sequences.write());
+    cmap.encoding_records.sort_by_key(|record| (record.platform_id, record.encoding_id));
     let texts = texts(&font);
 
     let mut new = FontBuilder::new();
@@ -97,7 +104,7 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     add(&mut new, &hmtx)?;
     add(&mut new, &maxp)?;
     add(&mut new, &os2)?;
-    add(&mut new, &cmap.map_err(|_| Error::Damaged("cmap"))?)?;
+    add(&mut new, &cmap)?;
     add(&mut new, &names(&texts))?;
     add(&mut new, &new_glyf)?;
     add(&mut new, &new_loca)?;
