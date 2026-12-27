@@ -4,10 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The bytes of a cleaned font are not part of what a version number promises: a new version of this crate, or of one it uses, can write the same font a little differently. A release may also refuse files that would do harm.
 
-## [Unreleased]
+## [1.0.2] - 2026-12-27
+
+Please update: 1.0.1 refuses many good fonts, and a small harmful file can still keep it busy for more than a minute.
 
 Fonts that were refused, or came out wrong:
 
+- Takes fonts that name a glyph twice in a list, such as Alegreya, Eczar, Source Serif 4, and Playwrite, and those with very many rules, such as Harmattan and Baloo Bhai 2.
 - Takes Nastaliq fonts such as Noto Nastaliq Urdu and Gulzar again, which 1.0.1 refused, and fonts with no list of lookups, with thousands of rules, with glyphs of many dots, with an empty first set of kerning pairs, or with pictures for the keys of a keyboard.
 - Keeps the characters that browsers look up in place of the wanted ones, such as the parts of Thai and Tamil vowels, and the mirrored bracket for text from right to left.
 - Keeps glyphs that are many rules away, the forms that variation selectors give, and ready joined forms if the font only has rules for other scripts.
@@ -15,6 +18,15 @@ Fonts that were refused, or came out wrong:
 - Leaves out characters that have nothing but colours. They were empty places, and `Webfont::has` said that the font has them.
 - `Webfont::has` no longer misses marks that nobody sees, such as U+200F and U+FE0F.
 - Writes a font with only a space so that Chrome takes it, sets the bit in `head` that WOFF2 asks for, and keeps a space where a line ends in a licence.
+
+Files that would do harm, or break the rules:
+
+- Refuses lists of glyphs with more or fewer glyphs than entries. With marks, such a list could keep `clean` busy for more than a minute.
+- Packs fonts of more than 4 MB with a little less effort. A hostile one took half a minute, and now takes some seconds. The file gets about 2 % larger.
+- Refuses rules that name glyphs, lookups, features, sets of marks, changes, or points that do not exist, and outlines and boxes for which browsers refuse the font.
+- Refuses bytes in the changes between light and bold that nothing explains.
+- Leaves out more kinds of hidden characters from `Webfont::name`.
+- Always writes the full form of `maxp`.
 
 ## [1.0.1] - 2026-12-27
 

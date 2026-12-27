@@ -73,7 +73,7 @@ A variable font stays variable: it becomes one WOFF2 with the same axes and thei
 - Programs for hinting: `fpgm`, `prep`, `cvt`, and the instructions of each glyph. Screens of today do not need them. On old Windows devices without high density, small text can look a little softer.
 - Glyphs that none of the letters needs. The numbers of the others stay, because all rules use them.
 - Colours, bitmaps, and SVG: a colour font becomes a plain one. Characters that have nothing but colours, as in most fonts for emoji, are left out, so that the next font shows them.
-- Everything for vertical text, the old `kern` table (kerning in `GPOS` stays), names of glyphs, digital signatures, and tables that this crate does not know.
+- Everything for vertical text, the old `kern` table (kerning in `GPOS` stays), rules only for Apple (`morx`) or Graphite (`Silf`), names of glyphs, digital signatures, and tables that this crate does not know.
 - Texts in the font other than its names, copyright, trademark, maker, and licence. Those stay, because most free licences ask for it.
 - Ready styles of variable fonts, such as "Bold". They are for menus in design programs. Every weight still works.
 
@@ -91,7 +91,7 @@ With the letters of Persian, Arabic, and Western Europe:
 
 ## In a server
 
-Most fonts take between 0.03 and 1.3 seconds of computing in a release build. Some Nastaliq fonts and those with very many rules take up to 3 seconds, and a font for Chinese, Japanese, or Korean takes 5 to 15 seconds if every letter stays. Without optimization it takes much longer, so give dependencies `opt-level = 3` while you develop. In an async server, call `clean` where blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake in this crate, into an error. Limit the size of uploads before you read them, and how many fonts are cleaned at the same time.
+Most fonts take between 0.03 and 1.3 seconds of computing in a release build. Variable fonts with many letters or rules take up to 4 seconds, and a font for Chinese, Japanese, or Korean up to 7 if every letter stays. Without optimization it takes much longer, so give dependencies `opt-level = 3` while you develop. In an async server, call `clean` where blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake in this crate, into an error. Limit the size of uploads before you read them, and how many fonts are cleaned at the same time.
 
 A hostile file can take some seconds and a few hundred megabytes before it is refused or done, and nothing can stop `clean` halfway. The work grows with `max_unpacked`, so keep that as low as your fonts allow. If strangers upload many files, run it in a process of its own, with limits for memory and time.
 
@@ -103,7 +103,7 @@ Whether somebody may use a font on a website is between them and its maker. This
 
 - Text in Persian and Latin is shaped with [harfrust](https://crates.io/crates/harfrust) before and after: the same glyphs have to stand at the same places with the same outlines.
 - Every way to attack it that we found is a test: shared and overlapping tables, endless recursion, changes of points that do not exist, and more.
-- 324 free fonts for many scripts still come out, and the same rules, distances, and outlines as before these checks.
+- 1478 free fonts for many scripts, most of them from Google Fonts, all come out (with `max_unpacked` at 64 MB for the largest). Random texts in each are shaped with HarfBuzz before and after. Only fonts with rules in the tables `kern`, `morx`, or `Silf`, which are left out, differ.
 - A few bytes of real fonts are changed at random, table by table, and no file may cause a panic. `ATTACK_SECONDS=60 cargo test damaged -- --nocapture` looks longer than the usual three seconds.
 - Before the first release, 37 free fonts for Persian, Arabic, and Latin were drawn in Chrome before and after. No pixel differed.
 
@@ -114,8 +114,8 @@ It stands on [write-fonts and read-fonts](https://github.com/googlefonts/fontati
 Every release is built and published by [GitHub Actions](.github/workflows/release.yml), never from somebody's computer. The `.crate` file has a signed attestation that names the commit and the workflow it was built from, and another one for the list of its dependencies (SBOM). To check the file that crates.io serves:
 
 ```sh
-curl -fLO https://static.crates.io/crates/safe-webfont/safe-webfont-1.0.1.crate
-gh attestation verify safe-webfont-1.0.1.crate --repo jd1378/safe-webfont --signer-workflow jd1378/safe-webfont/.github/workflows/release.yml --source-ref refs/tags/v1.0.1
+curl -fLO https://static.crates.io/crates/safe-webfont/safe-webfont-1.0.2.crate
+gh attestation verify safe-webfont-1.0.2.crate --repo jd1378/safe-webfont --signer-workflow jd1378/safe-webfont/.github/workflows/release.yml --source-ref refs/tags/v1.0.2
 ```
 
 Add `--predicate-type https://cyclonedx.org/bom` to check the list of dependencies. It is also attached to the [release on GitHub](https://github.com/jd1378/safe-webfont/releases).
