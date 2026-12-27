@@ -8,8 +8,8 @@ use write_fonts::read::types::GlyphId;
 /// Four points beside each outline stand for its width and height.
 const PHANTOM_POINTS: usize = 4;
 
-/// The table without the glyphs that are left out. `points` has the number of points or parts of every glyph. Returns nothing if a
-/// change belongs to a point that does not exist, which is how devices were attacked.
+/// The table without the glyphs that are left out. `points` has the number of points or parts of every glyph. Returns
+/// nothing if a change belongs to a point that does not exist, which is how devices were attacked.
 pub fn rebuild(gvar: &Gvar, kept: &IntSet<GlyphId>, points: &[usize]) -> Option<Vec<u8>> {
     let mut offsets = vec![0];
     let mut changes: Vec<u8> = Vec::new();

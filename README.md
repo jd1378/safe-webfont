@@ -9,6 +9,14 @@ It is for you if people can choose a font for their pages on your site: shops, p
 - **Text looks the same.** Outlines, distances, and the change from light to bold are not touched.
 - **Refused files do no harm.** A font that breaks the rules gives an error. So does a small file that unpacks to gigabytes, and a glyph that contains itself.
 
+## Install
+
+```sh
+cargo add safe-webfont
+```
+
+It needs Rust 1.88 or newer.
+
 ## Example
 
 ```rust,no_run
@@ -89,6 +97,17 @@ Whether somebody may use a font on a website is between them and its maker. This
 - Before the first release, 37 free fonts for Persian, Arabic, and Latin were drawn in Chrome before and after. No pixel differed.
 
 It stands on [write-fonts and read-fonts](https://github.com/googlefonts/fontations) by Google Fonts, [wuff](https://crates.io/crates/wuff), and [ttf2woff2](https://crates.io/crates/ttf2woff2). This crate has no unsafe code.
+
+## Where a release comes from
+
+Every release is built and published by [GitHub Actions](.github/workflows/release.yml), never from somebody's computer. The `.crate` file has a signed attestation that names the commit and the workflow it was built from, and another one for the list of its dependencies (SBOM). To check the file that crates.io serves:
+
+```sh
+curl -fLO https://static.crates.io/crates/safe-webfont/safe-webfont-1.0.0.crate
+gh attestation verify safe-webfont-1.0.0.crate --repo jd1378/safe-webfont --signer-workflow jd1378/safe-webfont/.github/workflows/release.yml
+```
+
+Add `--predicate-type https://cyclonedx.org/bom` to check the list of dependencies. It is also attached to the [release on GitHub](https://github.com/jd1378/safe-webfont/releases).
 
 ## License
 

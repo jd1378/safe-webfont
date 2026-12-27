@@ -4,11 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The bytes of a cleaned font are not part of what a version number promises: a new version of this crate, or of one it uses, can write the same font a little differently. A release may also refuse files that would do harm.
 
-## [0.1.0] - Unreleased
+## [1.0.0] - 2026-12-27
 
 First version.
 
 - Reads TTF, WOFF, and WOFF2 with TrueType outlines, also variable ones, and writes WOFF2.
 - Keeps only the wanted characters, with their joined forms, ligatures, marks, and kerning.
 - Leaves out hinting programs and every table that browsers do not need.
+- Refuses damaged fonts, files that unpack to more than a limit, and glyphs that contain themselves or are absurdly large.
 - Says the name, the weights, and the characters of the font.
+- Is published from GitHub Actions, with signed attestations of where the file was built and what it depends on.

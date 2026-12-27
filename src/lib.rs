@@ -20,8 +20,9 @@
 //!
 //! It takes TTF, WOFF, and WOFF2 with TrueType outlines, also variable ones. See the README for what is left out.
 //!
-//! One font takes between 0.05 and 1 second of computing. In an async server, call it where blocking is allowed, such as
-//! `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake of ours, into an error.
+//! One font takes between 0.03 and 1.3 seconds of computing in a release build. In an async server, call it where
+//! blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake of
+//! ours, into an error.
 
 mod kerning;
 mod rebuild;
