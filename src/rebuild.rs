@@ -7,7 +7,6 @@ use write_fonts::read::collections::IntSet;
 use write_fonts::read::tables::cmap::{CmapSubtable, PlatformId};
 use write_fonts::read::tables::fvar::VariationAxisRecord;
 use write_fonts::read::tables::glyf::{Glyf as OldGlyf, Glyph as OldGlyph};
-use write_fonts::read::tables::gsub::SubstitutionSubtables;
 use write_fonts::read::tables::loca::Loca as OldLoca;
 use write_fonts::read::types::{GlyphId, NameId, Tag, Version16Dot16};
 use write_fonts::read::{FontRef, ReadError, TableProvider, TopLevelTable};
@@ -25,7 +24,7 @@ use write_fonts::{FontBuilder, FontWrite};
 
 use crate::bytes::{Budget, Table};
 use crate::sizes::Sizes;
-use crate::{Error, Webfont, kerning, layout, pack, unpack, variations};
+use crate::{Error, Webfont, closure, kerning, layout, pack, unpack, variations};
 
 const MAX_NAME: usize = 100;
 /// Licences can be long texts.
@@ -279,23 +278,7 @@ fn kept_glyphs(
 ) -> Result<IntSet<GlyphId>, Error> {
     let mut kept: IntSet<GlyphId> = wanted.chain([GlyphId::NOTDEF]).collect();
     if let Ok(gsub) = font.gsub() {
-        // Rules that only call others in some context add nothing, because those others are asked about every glyph
-        // anyway. But they can call each other for hours.
-        let mut lookups = IntSet::empty();
-        // A table can also say that it has no rules.
-        let list = match gsub.lookup_list() {
-            Err(ReadError::NullOffset) => None,
-            list => Some(list.map_err(damaged("GSUB"))?),
-        };
-        for (number, lookup) in (0..).zip(list.iter().flat_map(|list| list.lookups().iter())) {
-            match lookup.and_then(|lookup| lookup.subtables()) {
-                Ok(SubstitutionSubtables::Contextual(_) | SubstitutionSubtables::ChainContextual(_)) => {}
-                Ok(_) => _ = lookups.insert(number),
-                Err(ReadError::NullOffset) => {}
-                Err(_) => return Err(Error::Damaged("GSUB")),
-            }
-        }
-        gsub.closure_glyphs_with_num_glyphs(&lookups, &mut kept, count).map_err(damaged("GSUB"))?;
+        closure::follow_rules(&gsub, &mut kept, count).map_err(damaged("GSUB"))?;
     }
     let mut open: Vec<GlyphId> = kept.iter().collect();
     while let Some(glyph) = open.pop() {

@@ -155,6 +155,22 @@ fn with(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
     font.build()
 }
 
+/// A table with one feature, which uses all these lookups. Every script has it.
+fn rules(feature: &[u8; 4], lookups: &[Vec<u8>]) -> Vec<u8> {
+    let count = lookups.len() as u16;
+    let numbers: Vec<u16> = (0..count).collect();
+    let scripts = [words(&[1]), b"DFLT".to_vec(), words(&[8, 4, 0, 0, 0xffff, 1, 0])].concat();
+    let features = [words(&[1]), feature.to_vec(), words(&[8, 0, count]), words(&numbers)].concat();
+    let mut offsets = Vec::new();
+    let mut end = 2 + 2 * count;
+    for lookup in lookups {
+        offsets.push(end);
+        end += lookup.len() as u16;
+    }
+    let at = [10, 10 + scripts.len() as u16, 10 + (scripts.len() + features.len()) as u16];
+    [words(&[1, 0]), words(&at), scripts, features, words(&[count]), words(&offsets), lookups.concat()].concat()
+}
+
 /// Some tools leave the tables there when they have taken all rules out.
 #[test]
 fn tables_without_rules_are_fine() {
@@ -162,6 +178,31 @@ fn tables_without_rules_are_fine() {
     let font = with(&[(b"GSUB", empty.clone()), (b"GPOS", empty)]);
     let (_, new) = cleaned(&font, &Options::new());
     assert_eq!(places(&font, "To"), places(&new, "To"));
+}
+
+/// "A" becomes glyph 2, and after a "z" that one glyph 3, and so on. Fonts that count or grow work like this.
+#[test]
+fn letters_that_change_many_times_stay() {
+    const STEPS: u16 = 25;
+    let font = FontRef::new(BLAKA).unwrap();
+    let glyph = |letter: char| font.cmap().unwrap().map_codepoint(letter).unwrap().to_u32() as u16;
+    assert_eq!(glyph('A'), 1);
+    let coverage = |glyph| words(&[1, 1, glyph]);
+    let one_more = words(&[1, 0, 1, 8, 1, 6, 1, 2, 1, 1, STEPS, 0]);
+    let from_a_list = [words(&[1, 0, 1, 8, 2, 6 + 2 * STEPS, STEPS]), words(&(2..=STEPS + 1).collect::<Vec<_>>())];
+    let from_a_list = [from_a_list.concat(), words(&[2, 1, 1, STEPS, 0])].concat();
+    for step in [one_more, from_a_list] {
+        let after_z = |number| {
+            let rule = [words(&[6, 0, 1, 8, 3, 1, 18, 1, 24, 0, 1, 0, 0]), coverage(glyph('z')), coverage(number)];
+            rule.concat()
+        };
+        let lookups: Vec<_> = [step].into_iter().chain((1..=STEPS).map(after_z)).collect();
+        let font = with(&[(b"GSUB", rules(b"calt", &lookups))]);
+        let (_, new) = cleaned(&font, &Options::new().keep("zA".chars()));
+        let last = places(&font, "zA")[1].0;
+        assert_eq!((last, places(&new, "zA")[1].0), (u32::from(STEPS) + 1, last));
+        assert_eq!(outline(&FontRef::new(&font).unwrap(), last), outline(&FontRef::new(&new).unwrap(), last));
+    }
 }
 
 #[test]

@@ -28,6 +28,7 @@
 //! process of its own, with limits for memory and time.
 
 mod bytes;
+mod closure;
 mod kerning;
 mod layout;
 mod pack;
