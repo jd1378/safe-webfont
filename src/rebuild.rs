@@ -436,7 +436,9 @@ fn texts(font: &FontRef) -> BTreeMap<u16, String> {
         }
         left -= 1;
         if let Ok(text) = record.string(name.string_data()) {
-            let text: String = text.chars().take(MAX_TEXT).filter(|character| !character.is_control()).collect();
+            // The end of a line also separates words.
+            let text = text.chars().take(MAX_TEXT).map(|one| if one.is_control() { ' ' } else { one });
+            let text: String = text.collect();
             let text = text.trim();
             if !text.is_empty() {
                 texts.entry(id).or_insert_with(|| text.to_owned());

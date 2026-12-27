@@ -386,6 +386,16 @@ fn a_font_says_who_made_it_and_how_bold_it_is() {
 }
 
 #[test]
+fn words_on_different_lines_stay_apart() {
+    let text: Vec<u16> = "The first\nand the last".encode_utf16().collect();
+    let record = words(&[0, 1, 18, 3, 1, 0x409, 13, 2 * text.len() as u16, 0]);
+    let (_, new) = cleaned(&with(&[(b"name", [record, words(&text)].concat())]), &Options::new());
+    let names = FontRef::new(&new).unwrap().name().unwrap();
+    let licence = names.name_record()[0].string(names.string_data()).unwrap();
+    assert_eq!(licence.to_string(), "The first and the last");
+}
+
+#[test]
 fn cleaning_twice_changes_nothing() {
     for (name, file) in FONTS {
         let (once, _) = cleaned(file, &persian());
