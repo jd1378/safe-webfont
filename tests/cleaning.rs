@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use harfrust::{Buffer, Font, ShapeOptions, ShaperFont, shape};
 use safe_webfont::{Error, Options, Webfont, clean};
+use write_fonts::FontBuilder;
 use write_fonts::read::tables::glyf::{CurvePoint, Glyph};
 use write_fonts::read::types::{GlyphId, Tag};
 use write_fonts::read::{FontRef, TableProvider};
@@ -138,6 +139,29 @@ fn only_the_wanted_letters_stay() {
     let drawn = (0..glyphs).filter(|glyph| outline(&new, *glyph) != (Vec::new(), 0)).count();
     assert!((5..60).contains(&drawn), "{drawn}");
     assert_eq!(clean(SHABNAM, &Options::new().keep(['漢'])), Err(Error::NoCharacters));
+}
+
+fn words(numbers: &[u16]) -> Vec<u8> {
+    numbers.iter().flat_map(|number| number.to_be_bytes()).collect()
+}
+
+/// A real font with other tables.
+fn with(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut font = FontBuilder::new();
+    for (tag, table) in tables {
+        font.add_raw(Tag::new(tag), table.clone());
+    }
+    font.copy_missing_tables(FontRef::new(BLAKA).unwrap());
+    font.build()
+}
+
+/// Some tools leave the tables there when they have taken all rules out.
+#[test]
+fn tables_without_rules_are_fine() {
+    let empty = words(&[1, 0, 0, 0, 0]);
+    let font = with(&[(b"GSUB", empty.clone()), (b"GPOS", empty)]);
+    let (_, new) = cleaned(&font, &Options::new());
+    assert_eq!(places(&font, "To"), places(&new, "To"));
 }
 
 #[test]

@@ -282,7 +282,12 @@ fn kept_glyphs(
         // Rules that only call others in some context add nothing, because those others are asked about every glyph
         // anyway. But they can call each other for hours.
         let mut lookups = IntSet::empty();
-        for (number, lookup) in (0..).zip(gsub.lookup_list().map_err(damaged("GSUB"))?.lookups().iter()) {
+        // A table can also say that it has no rules.
+        let list = match gsub.lookup_list() {
+            Err(ReadError::NullOffset) => None,
+            list => Some(list.map_err(damaged("GSUB"))?),
+        };
+        for (number, lookup) in (0..).zip(list.iter().flat_map(|list| list.lookups().iter())) {
             match lookup.and_then(|lookup| lookup.subtables()) {
                 Ok(SubstitutionSubtables::Contextual(_) | SubstitutionSubtables::ChainContextual(_)) => {}
                 Ok(_) => _ = lookups.insert(number),
