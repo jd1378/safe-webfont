@@ -50,9 +50,9 @@ const TABLE: usize = 16;
 const MAX_PACKING: usize = 80 << 20;
 
 impl Budget {
-    /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and a tenth of the glyphs.
+    /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and two thirds of the glyphs.
     pub fn new() -> Self {
-        Self { bytes: 8 << 20, glyphs: 4 << 20, tables: HashSet::new(), groups: 0, packing: MAX_PACKING }
+        Self { bytes: 8 << 20, glyphs: 16 << 20, tables: HashSet::new(), groups: 0, packing: MAX_PACKING }
     }
 
     /// The table has this many bytes, and they are paid for.

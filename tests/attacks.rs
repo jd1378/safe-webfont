@@ -63,6 +63,19 @@ fn kinds_of_glyphs_that_overlap_are_refused() {
     refuses(&with(&[(b"GPOS", gpos)]), Error::Damaged("GPOS"));
 }
 
+/// Kablammo has thousands of rules for long ranges of glyphs. That is cheap, because each range is read by itself.
+#[test]
+fn many_rules_for_all_glyphs_are_fine() {
+    const RULES: u16 = 100;
+    // Each glyph becomes one a few numbers later.
+    let rule = |number: u16| words(&[1, 0, 1, 8, 1, 6, number + 1, 2, 1, 0, 0xffff, 0]);
+    let offsets = (0..RULES).map(|number| 2 + 2 * RULES + 24 * number).collect::<Vec<_>>();
+    let lookups = [words(&[RULES]), words(&offsets), (0..RULES).flat_map(rule).collect()].concat();
+    let from = Instant::now();
+    clean(&with(&[(b"GSUB", rules(lookups))]), &Options::new()).expect("this is cheap");
+    assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
+}
+
 #[test]
 fn conditions_that_contain_each_other_are_refused() {
     // "Not", and then the next condition, five bytes later.
