@@ -7,7 +7,7 @@ It is for you if people can choose a font for their pages on your site: shops, p
 - **Nothing is passed on as it came.** Every table that a browser needs is read with safe Rust, checked, and written anew. Everything else is left out.
 - **Only the letters you ask for stay,** with all the forms they take beside each other. Arabic and Persian text still joins, and kerning still works.
 - **Text looks the same.** Outlines, distances, and the change from light to bold are not touched.
-- **Refused files do no harm.** A font that breaks the rules gives an error. A small file that unpacks to gigabytes is stopped by a limit.
+- **Refused files do no harm.** A font that breaks the rules gives an error. So does a small file that unpacks to gigabytes, and a glyph that contains itself.
 
 ## Example
 
@@ -52,6 +52,10 @@ From the command line: `cargo run --release --example clean -- in.ttf out.woff2 
 | OTF, or WOFF with PostScript outlines (`CFF`) | no, `Error::PostScriptOutlines` |
 | Collections (`.ttc`) | no, `Error::NotAFont` |
 
+## What stays
+
+The tables `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `cmap`, `name`, `glyf`, `loca`, `post`, and `gasp`, and if the font has them, `GPOS`, `GSUB`, and `GDEF` for joining, marks, and kerning, and `fvar`, `avar`, `gvar`, `HVAR`, and `MVAR` for variable fonts.
+
 ## What is left out
 
 - Programs for hinting: `fpgm`, `prep`, `cvt`, and the instructions of each glyph. Screens of today do not need them. On old Windows devices without high density, small text can look a little softer.
@@ -68,13 +72,13 @@ With the letters of Persian, Arabic, and Western Europe:
 |---|---|---|
 | Vazirmatn, variable, TTF | 241 KB | 90 KB |
 | Noto Sans Arabic, variable, TTF | 845 KB | 184 KB |
-| Scheherazade New, TTF | 332 KB | 64 KB |
+| Scheherazade New, TTF | 332 KB | 65 KB |
 | Lalezar, TTF | 290 KB | 39 KB |
-| Shabnam, WOFF | 46 KB | 24 KB |
+| Shabnam, WOFF | 46 KB | 25 KB |
 
 ## In a server
 
-One font takes between 0.05 and 1 second of computing. In an async server, call `clean` where blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake in this crate or below it, into an error. Limit the size of uploads before you read them, and how many fonts are cleaned at the same time.
+One font takes between 0.03 and 1.3 seconds of computing in a release build. Without optimization it takes much longer, so give dependencies `opt-level = 3` while you develop. In an async server, call `clean` where blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake in this crate or below it, into an error. Limit the size of uploads before you read them, and how many fonts are cleaned at the same time.
 
 Whether somebody may use a font on a website is between them and its maker. This crate does not look at that.
 

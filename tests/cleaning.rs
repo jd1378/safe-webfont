@@ -173,6 +173,69 @@ fn other_files_are_refused() {
     }
 }
 
+/// A font whose composed glyphs all have the part that `part` gives for their number.
+fn with_parts(font: &[u8], part: impl Fn(u16) -> u16) -> Vec<u8> {
+    let read = FontRef::new(font).unwrap();
+    let (loca, count) = (read.loca(None).unwrap(), read.maxp().unwrap().num_glyphs());
+    let glyf = read.table_directory().table_records().iter().find(|table| table.tag() == *b"glyf").unwrap().offset();
+    let mut changed = font.to_vec();
+    let mut found = 0;
+    for glyph in 0..count {
+        if outline(&read, glyph.into()).1 > 0 {
+            // The part comes after the number of contours, the four edges, and the flags.
+            let at = glyf as usize + loca.get_raw(glyph.into()).unwrap() as usize + 12;
+            changed[at..at + 2].copy_from_slice(&part(glyph).to_be_bytes());
+            found += 1;
+        }
+    }
+    assert!(found > 1, "otherwise this test shows nothing");
+    changed
+}
+
+#[test]
+fn glyphs_without_end_are_refused() {
+    let font = plain(SHABNAM);
+    let read = FontRef::new(&font).unwrap();
+    let composed: Vec<u16> =
+        (0..read.maxp().unwrap().num_glyphs()).filter(|glyph| outline(&read, (*glyph).into()).1 > 0).collect();
+    let next = |glyph| composed[(composed.iter().position(|one| *one == glyph).unwrap() + 1) % composed.len()];
+    let simple = (0..).find(|glyph| !outline(&read, *glyph).0.is_empty()).unwrap() as u16;
+    let last = *composed.last().unwrap();
+
+    let itself = with_parts(&font, |glyph| glyph);
+    let circle = with_parts(&font, next);
+    let deep = with_parts(&font, |glyph| if glyph == last { simple } else { next(glyph) });
+    for (name, font) in [("itself", itself), ("circle", circle), ("deep", deep)] {
+        assert_eq!(clean(&font, &Options::new()).map(|_| ()), Err(Error::Damaged("glyf")), "{name}");
+    }
+    assert!(clean(&with_parts(&font, |_| simple), &Options::new()).is_ok());
+}
+
+/// Readers may set aside as much memory as the font announces.
+#[test]
+fn a_font_announces_the_size_of_its_glyphs_truthfully() {
+    for (name, file) in FONTS {
+        let mut lying = plain(file);
+        let maxp = FontRef::new(&lying).unwrap();
+        let maxp =
+            maxp.table_directory().table_records().iter().find(|table| table.tag() == *b"maxp").unwrap().offset();
+        // From the number of points to the contours of composed glyphs, and then their parts and depth.
+        for number in [6, 8, 10, 12, 28, 30] {
+            lying[maxp as usize + number..][..2].copy_from_slice(&[0, 1]);
+        }
+        let (_, new) = cleaned(&lying, &persian());
+        let new = FontRef::new(&new).unwrap();
+        let maxp = new.maxp().unwrap();
+        let glyphs = (0..maxp.num_glyphs()).map(|glyph| outline(&new, glyph.into()));
+        let (points, parts) =
+            glyphs.fold((0, 0), |(points, parts), glyph| (points.max(glyph.0.len()), parts.max(glyph.1)));
+        assert_eq!(maxp.max_points().map(usize::from), Some(points), "{name}");
+        assert_eq!(maxp.max_component_elements().map(usize::from), Some(parts), "{name}");
+        assert_eq!(maxp.max_component_depth().unwrap() > 0, parts > 0, "{name}");
+        assert_eq!(maxp.max_composite_points().unwrap() > 0, parts > 0, "{name}");
+    }
+}
+
 /// A WOFF with one table of zeros. `promised` is its size in the header.
 fn zeros(size: usize, promised: u32) -> Vec<u8> {
     let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());

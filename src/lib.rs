@@ -25,6 +25,7 @@
 
 mod kerning;
 mod rebuild;
+mod sizes;
 mod unpack;
 mod variations;
 

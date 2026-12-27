@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use write_fonts::from_obj::ToOwnedTable;
 use write_fonts::read::collections::IntSet;
 use write_fonts::read::tables::cmap::{CmapSubtable, PlatformId};
-use write_fonts::read::tables::glyf::{Glyf as OldGlyf, Glyph as OldGlyph, SimpleGlyph};
+use write_fonts::read::tables::glyf::{Glyf as OldGlyf, Glyph as OldGlyph};
 use write_fonts::read::tables::loca::Loca as OldLoca;
 use write_fonts::read::types::{GlyphId, NameId, Tag};
 use write_fonts::read::{FontRef, ReadError, TableProvider, TopLevelTable};
@@ -20,11 +20,8 @@ use write_fonts::tables::{
 use write_fonts::validate::Validate;
 use write_fonts::{FontBuilder, FontWrite};
 
+use crate::sizes::Sizes;
 use crate::{Error, Webfont, kerning, variations};
-
-/// More than rich calligraphy needs. Absurd numbers here have broken readers of fonts.
-const MAX_POINTS: usize = 5000;
-const MAX_PARTS: usize = 60;
 
 const MAX_NAME: usize = 100;
 /// Licences can be long texts.
@@ -38,11 +35,13 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
 
     let characters = characters(&font, keep, u32::from(maxp.num_glyphs))?;
     let kept = kept_glyphs(&font, &loca, &glyf, characters.values().copied(), u32::from(maxp.num_glyphs))?;
-    let (new_glyf, new_loca, format, points) = outlines(&loca, &glyf, &kept, u32::from(maxp.num_glyphs))?;
+    let mut sizes = Sizes::new(&loca, &glyf);
+    let (new_glyf, new_loca, format, movable) = outlines(&loca, &glyf, &kept, u32::from(maxp.num_glyphs), &mut sizes)?;
 
     let mut head: Head = font.head().map_err(damaged("head"))?.to_owned_table();
     head.index_to_loc_format = i16::from(format == LocaFormat::Long);
     without_code(&mut maxp);
+    sizes.announce(&mut maxp);
     let hhea: Hhea = font.hhea().map_err(damaged("hhea"))?.to_owned_table();
     let hmtx: Hmtx = font.hmtx().map_err(damaged("hmtx"))?.to_owned_table();
     let os2: Os2 = font.os2().map_err(damaged("OS/2"))?.to_owned_table();
@@ -82,7 +81,7 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     copy!(gdef: Gdef, gsub: Gsub, fvar: Fvar, avar: Avar, hvar: Hvar, mvar: Mvar);
     if font.data_for_tag(variations::TAG).is_some() {
         let gvar = font.gvar().map_err(damaged("gvar"))?;
-        new.add_raw(variations::TAG, variations::rebuild(&gvar, &kept, &points).ok_or(Error::Damaged("gvar"))?);
+        new.add_raw(variations::TAG, variations::rebuild(&gvar, &kept, &movable).ok_or(Error::Damaged("gvar"))?);
     }
 
     let woff2 = ttf2woff2::encode(&new.build(), ttf2woff2::BrotliQuality::default());
@@ -160,23 +159,20 @@ fn kept_glyphs(
 }
 
 /// Every glyph keeps its number, because all rules use them. Those that are left out become empty, which costs almost
-/// nothing. Also returns how many points or parts each glyph has.
+/// nothing. Also returns how many points or parts of each glyph a variation can move.
 fn outlines(
     loca: &OldLoca,
     glyf: &OldGlyf,
     kept: &IntSet<GlyphId>,
     count: u32,
+    sizes: &mut Sizes,
 ) -> Result<(Glyf, Loca, LocaFormat, Vec<usize>), Error> {
     let mut new = GlyfLocaBuilder::new();
-    let mut points = Vec::new();
+    let mut movable = Vec::new();
     for glyph in (0..count).map(GlyphId::new) {
         let old = if kept.contains(glyph) { loca.get_glyf(glyph, glyf).map_err(damaged("glyf"))? } else { None };
-        points.push(match &old {
-            Some(OldGlyph::Simple(outline)) => count_points(outline).ok_or(Error::Damaged("glyf"))?,
-            Some(OldGlyph::Composite(whole)) => match whole.components().take(MAX_PARTS + 1).count() {
-                parts @ 0..=MAX_PARTS => parts,
-                _ => return Err(Error::Damaged("glyf")),
-            },
+        movable.push(match &old {
+            Some(_) => sizes.of(glyph).ok_or(Error::Damaged("glyf"))?.movable(),
             None => 0,
         });
         let mut outline: Glyph = old.map_or(Glyph::Empty, |old| old.to_owned_table());
@@ -188,22 +184,7 @@ fn outlines(
         new.add_glyph(&outline).map_err(|_| Error::Damaged("glyf"))?;
     }
     let (new_glyf, new_loca, format) = new.build();
-    Ok((new_glyf, new_loca, format, points))
-}
-
-/// Nothing if the contours do not follow each other, or a step between two points does not fit into the file.
-fn count_points(outline: &SimpleGlyph) -> Option<usize> {
-    let mut ends = outline.end_pts_of_contours().iter().map(|end| usize::from(end.get()) + 1);
-    let count = ends.try_fold(0, |last, end| (end > last).then_some(end))?;
-    if count > MAX_POINTS {
-        return None;
-    }
-    let (mut x, mut y, mut known) = (0i16, 0i16, 0);
-    for point in outline.points().take(count) {
-        point.x.checked_sub(x).and(point.y.checked_sub(y))?;
-        (x, y, known) = (point.x, point.y, known + 1);
-    }
-    (known == count).then_some(count)
+    Ok((new_glyf, new_loca, format, movable))
 }
 
 /// Says that the font brings no code for hinting.

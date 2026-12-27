@@ -9,7 +9,7 @@ Fixes go into the latest release.
 Report privately any file that
 
 - makes `clean` panic, run for more than a few seconds, or use far more memory than the limit in `Options`;
-- comes out with hinting programs, or with a table that the README does not name;
+- comes out with hinting programs, or with a table that the README does not list under "What stays";
 - comes out in a form that crashes a browser or a font reader.
 
 ## What this crate promises, and what not
