@@ -219,6 +219,26 @@ fn characters_that_stand_for_others_bring_them() {
     }
 }
 
+#[test]
+fn characters_have_the_glyphs_that_browsers_would_take() {
+    let shown = |tables: &[(Vec<u8>, Vec<u8>)], text: &str| {
+        let font = with(&[(b"cmap", cmap(tables))]);
+        let (_, new) = cleaned(&font, &Options::new());
+        assert_eq!(places(&font, text), places(&new, text), "{text}");
+        places(&new, text).iter().map(|place| place.0).collect::<Vec<_>>()
+    };
+    // The tables of old fonts can contradict each other. They stand in the order of their numbers.
+    let tables = [(0, 3), (0, 4), (3, 1), (3, 10)];
+    let table = |number: usize| characters(tables[number].0, tables[number].1, &[('A', number as u16 + 1)]);
+    assert_eq!(shown(&[table(0), table(1), table(2), table(3)], "A"), [4]);
+    assert_eq!(shown(&[table(0), table(1), table(2)], "A"), [2]);
+    assert_eq!(shown(&[table(0), table(2)], "A"), [3]);
+
+    // Pictures on the keys of a keyboard.
+    let pictures = characters(3, 0, &[('\u{f041}', 5), ('\u{f0e9}', 6)]);
+    assert_eq!(shown(&[pictures], "Aé\u{f041}"), [5, 6, 5]);
+}
+
 /// Old fonts have joined letters, and letters with marks, as characters. They can still have rules for other scripts.
 #[test]
 fn ready_forms_stay_if_there_are_no_rules_for_them() {

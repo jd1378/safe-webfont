@@ -36,6 +36,21 @@ const MAX_TEXTS: usize = 2000;
 const MAX_AXES: usize = 64;
 /// Real fonts have fewer than ten.
 const MAX_CHARACTER_TABLES: usize = 32;
+/// Browsers use the first of these that a font has, so it is right if they contradict each other. Characters that only
+/// another one has stay too. In all other tables, which are for old systems, the same numbers mean other characters.
+const CHARACTER_TABLES: [(PlatformId, u16); 9] = [
+    SYMBOLS,
+    (PlatformId::Windows, 10),
+    (PlatformId::Unicode, 6),
+    (PlatformId::Unicode, 4),
+    (PlatformId::Windows, 1),
+    (PlatformId::Unicode, 3),
+    (PlatformId::Unicode, 2),
+    (PlatformId::Unicode, 1),
+    (PlatformId::Unicode, 0),
+];
+/// For fonts with a picture on every key. The keys have the numbers from U+F020 on.
+const SYMBOLS: (PlatformId, u16) = (PlatformId::Windows, 0);
 /// Every character that there is, twice.
 const MAX_CHARACTERS: usize = 2 * 0x110000;
 
@@ -221,16 +236,11 @@ fn characters(font: &FontRef, keep: Option<&BTreeSet<char>>, count: u32) -> Resu
     let mut all = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut left = MAX_CHARACTERS;
-    for record in cmap.encoding_records() {
-        // Old fonts have a second table for the Macintosh, where the same numbers mean other characters.
-        let is_unicode = match record.platform_id() {
-            PlatformId::Unicode => true,
-            PlatformId::Windows => matches!(record.encoding_id(), 1 | 10),
-            _ => false,
-        };
-        if !is_unicode || !seen.insert(record.subtable_offset()) {
-            continue;
-        }
+    for (platform, encoding) in CHARACTER_TABLES {
+        let mut records = cmap.encoding_records().iter();
+        let record = records.find(|record| (record.platform_id(), record.encoding_id()) == (platform, encoding));
+        let Some(record) = record.filter(|record| seen.insert(record.subtable_offset())) else { continue };
+        let is_symbol = (platform, encoding) == SYMBOLS;
         let Ok(table) = record.subtable(cmap.offset_data()) else { continue };
         let pairs: Box<dyn Iterator<Item = (u32, GlyphId)>> = match &table {
             CmapSubtable::Format4(table) => Box::new(table.iter()),
@@ -249,13 +259,13 @@ fn characters(font: &FontRef, keep: Option<&BTreeSet<char>>, count: u32) -> Resu
         };
         for (code, glyph) in pairs {
             left = left.checked_sub(1).ok_or(Error::Damaged("cmap"))?;
-            if let Some(character) = char::from_u32(code)
-                && glyph != GlyphId::NOTDEF
-                && glyph.to_u32() < count
-                // Not characters. In tables of 16 bits, they mark the end.
-                && !matches!(character, '\u{fffe}' | '\u{ffff}')
-            {
-                all.entry(character).or_insert(glyph);
+            // Pages can also write such a picture as the letter of its key.
+            let key = code.checked_sub(0xf000).filter(|key| is_symbol && (0x20..=0xff).contains(key));
+            for character in [Some(code), key].into_iter().flatten().filter_map(char::from_u32) {
+                // The last two are not characters. In tables of 16 bits, they mark the end.
+                if glyph != GlyphId::NOTDEF && glyph.to_u32() < count && !matches!(character, '\u{fffe}' | '\u{ffff}') {
+                    all.entry(character).or_insert(glyph);
+                }
             }
         }
     }
