@@ -91,7 +91,7 @@ With the letters of Persian, Arabic, and Western Europe:
 
 ## In a server
 
-One font takes between 0.03 and 1.3 seconds of computing in a release build. Without optimization it takes much longer, so give dependencies `opt-level = 3` while you develop. In an async server, call `clean` where blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake in this crate, into an error. Limit the size of uploads before you read them, and how many fonts are cleaned at the same time.
+Most fonts take between 0.03 and 1.3 seconds of computing in a release build. Some Nastaliq fonts and those with very many rules take up to 3 seconds, and a font for Chinese, Japanese, or Korean takes 5 to 15 seconds if every letter stays. Without optimization it takes much longer, so give dependencies `opt-level = 3` while you develop. In an async server, call `clean` where blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake in this crate, into an error. Limit the size of uploads before you read them, and how many fonts are cleaned at the same time.
 
 A hostile file can take some seconds and a few hundred megabytes before it is refused or done, and nothing can stop `clean` halfway. The work grows with `max_unpacked`, so keep that as low as your fonts allow. If strangers upload many files, run it in a process of its own, with limits for memory and time.
 

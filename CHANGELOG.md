@@ -4,6 +4,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The bytes of a cleaned font are not part of what a version number promises: a new version of this crate, or of one it uses, can write the same font a little differently. A release may also refuse files that would do harm.
 
+## [Unreleased]
+
+Fonts that were refused, or came out wrong:
+
+- Takes Nastaliq fonts such as Noto Nastaliq Urdu and Gulzar again, which 1.0.1 refused, and fonts with no list of lookups, with thousands of rules, with glyphs of many dots, with an empty first set of kerning pairs, or with pictures for the keys of a keyboard.
+- Keeps the characters that browsers look up in place of the wanted ones, such as the parts of Thai and Tamil vowels, and the mirrored bracket for text from right to left.
+- Keeps glyphs that are many rules away, the forms that variation selectors give, and ready joined forms if the font only has rules for other scripts.
+- Takes the same glyph as browsers if the tables of characters contradict each other.
+- Leaves out characters that have nothing but colours. They were empty places, and `Webfont::has` said that the font has them.
+- `Webfont::has` no longer misses marks that nobody sees, such as U+200F and U+FE0F.
+- Writes a font with only a space so that Chrome takes it, sets the bit in `head` that WOFF2 asks for, and keeps a space where a line ends in a licence.
+
 ## [1.0.1] - 2026-12-27
 
 Please update: with 1.0.0, a small harmful file can still crash the program that cleans it, or keep it busy for half a minute.
