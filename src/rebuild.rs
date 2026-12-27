@@ -64,7 +64,7 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
 
     check_loca(&loca, &glyf, usize::from(maxp.num_glyphs)).ok_or(Error::Damaged("loca"))?;
     let axes = axes(&font)?;
-    check_layout(&font, axes)?;
+    check_layout(&font, axes, maxp.num_glyphs.into())?;
 
     let mut characters = characters(&font, keep, u32::from(maxp.num_glyphs))?;
     drop_colour_only(&font, &loca, &glyf, &mut characters)?;
@@ -205,8 +205,8 @@ fn axes(font: &FontRef) -> Result<Option<usize>, Error> {
 }
 
 /// Everything that comes before the first copy of these tables.
-fn check_layout(font: &FontRef, axes: Option<usize>) -> Result<(), Error> {
-    let mut budget = Budget::new();
+fn check_layout(font: &FontRef, axes: Option<usize>, glyphs: usize) -> Result<(), Error> {
+    let mut budget = Budget::new(glyphs);
     let mut check = |name: &'static str, check: &dyn Fn(&mut Budget, Table) -> Option<()>| {
         let table = font.table_directory().table_records().iter().find(|table| table.tag() == *name);
         let Some(table) = table.and_then(|table| font.data_for_tag(table.tag())) else { return Ok(()) };

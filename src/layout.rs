@@ -196,14 +196,23 @@ fn substitution(budget: &mut Budget, table: Table, kind: u16) -> Option<()> {
     match (kind, table.u16(0)?) {
         (1, 1) => {
             budget.read(table, 6)?;
-            one(budget, table, 2, coverage)
+            let (offset, step) = (table.size(2)?, table.size(4)?);
+            if offset == 0 {
+                return Some(());
+            }
+            let glyphs = budget.counts.glyphs;
+            // After 65535 comes 0, and steps back are written as large steps.
+            let step_to = |glyph| (glyph + step) & 0xffff;
+            let fits = |start, end| step_to(start) <= step_to(end) && step_to(end) < glyphs;
+            count_covered(budget, table.from(offset)?, fits).map(|_| ())
         }
         (1, 2) => {
             let count = table.size(4)?;
             budget.read(table, 6 + 2 * count)?;
+            table.all_below(6, count, budget.counts.glyphs)?;
             covers(budget, table, 2, count)
         }
-        (2 | 3, 1) => at_base(budget, table, words),
+        (2 | 3, 1) => at_base(budget, table, glyphs),
         (4, 1) => at_base(budget, table, |budget, set| offsets(budget, set, ligature)),
         (5, format) => context(budget, table, format),
         (6, format) => chain(budget, table, format),
@@ -212,6 +221,7 @@ fn substitution(budget: &mut Budget, table: Table, kind: u16) -> Option<()> {
             let after = table.size(6 + 2 * before)?;
             let new = table.size(8 + 2 * (before + after))?;
             budget.read(table, 10 + 2 * (before + after + new))?;
+            table.all_below(10 + 2 * (before + after), new, budget.counts.glyphs)?;
             covers(budget, table, 2, new)?;
             each(budget, table, 6, before, coverage)?;
             each(budget, table, 8 + 2 * before, after, coverage)
@@ -229,7 +239,10 @@ fn at_base(budget: &mut Budget, table: Table, check: Check) -> Option<()> {
 }
 
 fn ligature(budget: &mut Budget, table: Table) -> Option<()> {
-    budget.read(table, 4 + 2 * table.size(2)?.checked_sub(1)?)
+    let others = table.size(2)?.checked_sub(1)?;
+    budget.read(table, 4 + 2 * others)?;
+    table.all_below(0, 1, budget.counts.glyphs)?;
+    table.all_below(4, others, budget.counts.glyphs)
 }
 
 fn position(budget: &mut Budget, table: Table, kind: u16) -> Option<()> {
@@ -346,6 +359,7 @@ fn pairs_of_glyphs(budget: &mut Budget, table: Table) -> Option<()> {
         budget.read(set, 2 + size * count)?;
         budget.spend(TABLE_OF_VALUES * count)?;
         for pair in (0..count).map(|number| 2 + size * number) {
+            set.all_below(pair, 1, budget.counts.glyphs)?;
             first.check(budget, set, pair + 2)?;
             second.check(budget, set, pair + 2 + first.size)?;
         }
@@ -373,7 +387,7 @@ fn pairs_of_kinds(budget: &mut Budget, table: Table) -> Option<()> {
 /// A rule for glyphs that stand beside each other.
 fn context(budget: &mut Budget, table: Table, format: u16) -> Option<()> {
     match format {
-        1 => at_base(budget, table, |budget, set| offsets(budget, set, rule)),
+        1 => at_base(budget, table, |budget, set| offsets(budget, set, rule_of_glyphs)),
         2 => {
             let count = table.size(6)?;
             budget.read(table, 8 + 2 * count)?;
@@ -395,6 +409,12 @@ fn rule(budget: &mut Budget, table: Table) -> Option<()> {
     called(budget, table, 4 + 2 * glyphs.checked_sub(1)?, table.size(2)?, glyphs)
 }
 
+/// The first glyph is that of the coverage.
+fn rule_of_glyphs(budget: &mut Budget, table: Table) -> Option<()> {
+    rule(budget, table)?;
+    table.all_below(4, table.size(0)?.checked_sub(1)?, budget.counts.glyphs)
+}
+
 /// Reads a rule to its end, where it says which of its glyphs which other lookup changes.
 fn called(budget: &mut Budget, rule: Table, at: usize, count: usize, glyphs: usize) -> Option<()> {
     budget.read(rule, at + 4 * count)?;
@@ -407,7 +427,7 @@ fn called(budget: &mut Budget, rule: Table, at: usize, count: usize, glyphs: usi
 /// The same, and also for what stands before and after.
 fn chain(budget: &mut Budget, table: Table, format: u16) -> Option<()> {
     match format {
-        1 => at_base(budget, table, |budget, set| offsets(budget, set, chain_rule)),
+        1 => at_base(budget, table, |budget, set| offsets(budget, set, chain_rule_of_glyphs)),
         2 => {
             let count = table.size(10)?;
             budget.read(table, 12 + 2 * count)?;
@@ -437,6 +457,17 @@ fn chain_rule(budget: &mut Budget, table: Table) -> Option<()> {
     called(budget, table, after + 2, table.size(after)?, count)
 }
 
+fn chain_rule_of_glyphs(budget: &mut Budget, table: Table) -> Option<()> {
+    chain_rule(budget, table)?;
+    let mut at = 0;
+    for in_coverage in [0, 1, 0] {
+        let count = table.size(at)?.checked_sub(in_coverage)?;
+        table.all_below(at + 2, count, budget.counts.glyphs)?;
+        at += 2 + 2 * count;
+    }
+    Some(())
+}
+
 /// A number, and as many offsets.
 fn offsets(budget: &mut Budget, table: Table, check: Check) -> Option<()> {
     let count = table.size(0)?;
@@ -447,6 +478,11 @@ fn offsets(budget: &mut Budget, table: Table, check: Check) -> Option<()> {
 /// A number, and as many others.
 fn words(budget: &mut Budget, table: Table) -> Option<()> {
     budget.read(table, 2 + 2 * table.size(0)?)
+}
+
+fn glyphs(budget: &mut Budget, table: Table) -> Option<()> {
+    words(budget, table)?;
+    table.all_below(2, table.size(0)?, budget.counts.glyphs)
 }
 
 /// A coverage, and a table for each of its glyphs.
@@ -494,7 +530,7 @@ fn device(budget: &mut Budget, table: Table) -> Option<()> {
 }
 
 fn coverage(budget: &mut Budget, table: Table) -> Option<()> {
-    count_covered(budget, table).map(|_| ())
+    count_covered(budget, table, |_, _| true).map(|_| ())
 }
 
 /// Checks the coverage whose offset is at this place. It has to have as many glyphs as there are entries for them:
@@ -502,24 +538,26 @@ fn coverage(budget: &mut Budget, table: Table) -> Option<()> {
 fn covers(budget: &mut Budget, table: Table, at: usize, count: usize) -> Option<()> {
     match table.size(at)? {
         0 => (count == 0).then_some(()),
-        offset => (count_covered(budget, table.from(offset)?)? == count).then_some(()),
+        offset => (count_covered(budget, table.from(offset)?, |_, _| true)? == count).then_some(()),
     }
 }
 
-fn count_covered(budget: &mut Budget, table: Table) -> Option<usize> {
+/// Every glyph has to exist, and `fits` sees them all, from one to another.
+fn count_covered(budget: &mut Budget, table: Table, fits: impl Fn(usize, usize) -> bool) -> Option<usize> {
     let count = table.size(2)?;
     match table.u16(0)? {
         1 => {
             budget.read(table, 4 + 2 * count)?;
             budget.spend_glyphs(count)?;
-            let mut glyphs = (0..count).map(|number| table.u16(4 + 2 * number));
+            table.all_below(4, count, budget.counts.glyphs)?;
+            let mut glyphs = (0..count).filter_map(|number| table.size(4 + 2 * number));
             let mut last = None;
-            glyphs.all(|glyph| glyph.is_some() && std::mem::replace(&mut last, glyph) < glyph).then_some(count)
+            glyphs.all(|glyph| last.replace(glyph) < Some(glyph) && fits(glyph, glyph)).then_some(count)
         }
         2 => {
             let mut covered = 0;
             ranges(budget, table, |start, end, first| {
-                let fits = first == covered;
+                let fits = first == covered && fits(start, end);
                 covered += end - start + 1;
                 fits
             })?;
@@ -536,7 +574,7 @@ fn classes(budget: &mut Budget, table: Table) -> Option<()> {
             let (start, count) = (table.size(2)?, table.size(4)?);
             budget.read(table, 6 + 2 * count)?;
             budget.spend_glyphs(count)?;
-            (start + count <= 0x10000).then_some(())
+            (count == 0 || start + count <= budget.counts.glyphs).then_some(())
         }
         2 => ranges(budget, table, |_, _, _| true),
         _ => None,
@@ -550,7 +588,7 @@ fn ranges(budget: &mut Budget, table: Table, mut fits: impl FnMut(usize, usize, 
     let mut next = 0;
     for range in (0..count).map(|number| 4 + 6 * number) {
         let (start, end) = (table.size(range)?, table.size(range + 2)?);
-        if start < next || end < start || !fits(start, end, table.size(range + 4)?) {
+        if start < next || end < start || end >= budget.counts.glyphs || !fits(start, end, table.size(range + 4)?) {
             return None;
         }
         budget.spend_glyphs(end - start + 1)?;

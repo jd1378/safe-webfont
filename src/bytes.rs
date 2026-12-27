@@ -50,9 +50,10 @@ pub struct Budget {
     pub counts: Counts,
 }
 
-/// How many there are of what other tables name by number.
+/// How many there are of what the tables name by number.
 #[derive(Default)]
 pub struct Counts {
+    pub glyphs: usize,
     pub lookups: usize,
     pub features: usize,
     pub mark_sets: usize,
@@ -65,14 +66,14 @@ const MAX_PACKING: usize = 80 << 20;
 
 impl Budget {
     /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and two thirds of the glyphs.
-    pub fn new() -> Self {
+    pub fn new(glyphs: usize) -> Self {
         Self {
             bytes: 8 << 20,
             glyphs: 16 << 20,
             tables: HashSet::new(),
             groups: 0,
             packing: MAX_PACKING,
-            counts: Counts::default(),
+            counts: Counts { glyphs, ..Counts::default() },
         }
     }
 

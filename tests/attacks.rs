@@ -50,14 +50,14 @@ fn shared(kind: u16, subtable: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn rules_that_share_bytes_are_refused() {
-    // Moves 10000 glyphs.
-    let single = [words(&[1, 8, 4, 5]), words(&[1, 10_000]), (0..10_000u16).flat_map(u16::to_be_bytes).collect()];
+    // Moves 500 glyphs.
+    let single = [words(&[1, 8, 4, 5]), words(&[1, 500]), (0..500u16).flat_map(u16::to_be_bytes).collect()];
     refuses(&with(&[(b"GPOS", shared(1, single.concat()))]), Error::Damaged("GPOS"));
 }
 
 #[test]
 fn kinds_of_glyphs_that_overlap_are_refused() {
-    let kinds = [words(&[2, 10_000]), words(&[0, 0xffff, 0]).repeat(10_000)].concat();
+    let kinds = [words(&[2, 10_000]), words(&[0, 500, 0]).repeat(10_000)].concat();
     let pairs = [words(&[2, 16, 0, 0, 22, 22, 1, 1]), words(&[1, 1, 1]), kinds].concat();
     let gpos = rules([words(&[1, 4, 2, 0, 1, 8]), pairs].concat());
     refuses(&with(&[(b"GPOS", gpos)]), Error::Damaged("GPOS"));
@@ -166,6 +166,38 @@ fn glyphs_without_an_entry_are_refused() {
         clean(&with(&[(b"GSUB", rules(lookup(1)))]), &Options::new()).expect("every glyph has an entry");
         refuses(&with(&[(b"GSUB", rules(lookup(2)))]), Error::Damaged("GSUB"));
         refuses(&with(&[(b"GSUB", rules(lookup(0)))]), Error::Damaged("GSUB"));
+    }
+}
+
+/// Whoever sets aside a place for every glyph would write behind it.
+#[test]
+fn rules_for_glyphs_that_do_not_exist_are_refused() {
+    let count = FontRef::new(BLAKA).unwrap().maxp().unwrap().num_glyphs();
+    let single = |kind: u16, table: &[u16]| rules([words(&[1, 4, kind, 0, 1, 8]), words(table)].concat());
+    // What is covered, in a list and in a range, what a glyph becomes, what has to stand beside it, and a kind.
+    type Rule<'a> = (&'a [u8; 4], &'a dyn Fn(u16) -> Vec<u8>);
+    let tables: [Rule; 11] = [
+        (b"GSUB", &|glyph| single(1, &[1, 6, 0, 1, 2, 5, glyph])),
+        (b"GSUB", &|glyph| single(1, &[1, 6, 0, 2, 1, 5, glyph, 0])),
+        (b"GSUB", &|glyph| single(1, &[1, 6, glyph - 5, 1, 1, 5])),
+        (b"GSUB", &|glyph| single(1, &[2, 8, 1, glyph, 1, 1, 5])),
+        (b"GSUB", &|glyph| single(2, &[1, 14, 1, 8, 2, 6, glyph, 1, 1, 5])),
+        (b"GSUB", &|glyph| single(4, &[1, 18, 1, 8, 1, 4, glyph, 2, 6, 1, 1, 5])),
+        (b"GSUB", &|glyph| single(8, &[1, 12, 0, 0, 1, glyph, 1, 1, 5])),
+        (b"GSUB", &|glyph| single(5, &[1, 18, 1, 8, 1, 4, 2, 0, glyph, 1, 1, 5])),
+        (b"GSUB", &|glyph| single(6, &[1, 26, 1, 8, 1, 4, 1, 6, 2, 6, 1, glyph, 0, 1, 1, 5])),
+        (b"GPOS", &|glyph| single(2, &[1, 18, 4, 0, 1, 12, 1, glyph, 9, 1, 1, 5])),
+        (b"GDEF", &|glyph| words(&[1, 0, 12, 0, 0, 0, 1, glyph, 1, 1])),
+    ];
+    let none = rules(words(&[0]));
+    for (number, (tag, table)) in tables.into_iter().enumerate() {
+        let font = |glyph| {
+            let font = with(&[(b"GSUB", none.clone()), (b"GPOS", none.clone()), (tag, table(glyph))]);
+            clean(&font, &Options::new()).map(|_| number)
+        };
+        assert_eq!(font(count - 1), Ok(number));
+        let part = ["GSUB", "GPOS", "GDEF"].into_iter().find(|part| part.as_bytes() == tag).unwrap();
+        assert_eq!(font(count), Err(Error::Damaged(part)), "{number}");
     }
 }
 
