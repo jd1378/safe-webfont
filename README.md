@@ -60,10 +60,13 @@ From the command line: `cargo run --release --example clean -- in.ttf out.woff2 
 | OTF, or WOFF with PostScript outlines (`CFF`) | no, `Error::PostScriptOutlines` |
 | Collections (`.ttc`) | no, `Error::NotAFont` |
 | Variable fonts with version 2 of the table `avar` | no, `Error::Damaged("avar")` |
+| `GSUB` or `GPOS` version 1.2, or `GDEF` version 1.4. They are new, and few fonts have them | no, `Error::Damaged` with the name of the table |
 
 ## What stays
 
 The tables `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `cmap`, `name`, `glyf`, `loca`, `post`, and `gasp`, and if the font has them, `GPOS`, `GSUB`, and `GDEF` for joining, marks, and kerning, and `fvar`, `avar`, `gvar`, `HVAR`, and `MVAR` for variable fonts.
+
+A variable font stays variable: it becomes one WOFF2 with the same axes and their whole range. A font that is not variable stays that way, and both ends of `font.weights` are its own weight.
 
 ## What is left out
 
