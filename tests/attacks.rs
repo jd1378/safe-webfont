@@ -342,6 +342,46 @@ fn glyphs_with_billions_of_empty_parts_are_refused() {
     refuses(&with(&[(b"head", head), (b"loca", loca), (b"glyf", glyf)]), Error::Damaged("glyf"));
 }
 
+/// The best compression would take much longer than this. A font can be three times as large.
+#[test]
+fn large_fonts_do_not_take_long() {
+    const POINTS: usize = 660;
+    const GLYPHS: usize = 3300;
+    let mut random = 1u32;
+    let mut step = || {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        1 + (random & 1) as u8
+    };
+    let mut glyf = Vec::new();
+    for _ in 0..GLYPHS {
+        glyf.extend([words(&[1, 0, 0, 0, 0, POINTS as u16 - 1, 0]), vec![7; POINTS]].concat());
+        glyf.extend((0..2 * POINTS).map(|_| step()));
+        glyf.resize(glyf.len().next_multiple_of(4), 0);
+    }
+    let size = (glyf.len() / GLYPHS) as u32;
+    let table = |tag: &[u8; 4], at: usize, number: u16| {
+        let font = FontRef::new(BLAKA).unwrap();
+        let mut table = font.table_data(Tag::new(tag)).unwrap().as_bytes().to_vec();
+        table[at..at + 2].copy_from_slice(&number.to_be_bytes());
+        table
+    };
+    let last = 0x20000 + GLYPHS as u32 - 2;
+    let file = with(&[
+        (b"head", table(b"head", 50, 1)),
+        (b"maxp", table(b"maxp", 4, GLYPHS as u16)),
+        (b"hhea", table(b"hhea", 34, GLYPHS as u16)),
+        (b"hmtx", vec![0; 4 * GLYPHS]),
+        (b"cmap", [words(&[0, 1, 3, 10]), longs([12]), words(&[12, 0]), longs([28, 0, 1, 0x20000, last, 1])].concat()),
+        (b"loca", longs((0..=GLYPHS as u32).map(|glyph| size * glyph))),
+        (b"glyf", glyf),
+    ]);
+    let from = Instant::now();
+    clean(&file, &Options::new()).expect("only large");
+    assert!(from.elapsed() < Duration::from_secs(20), "{:?}", from.elapsed());
+}
+
 /// Our font with a weight, and these changes for every glyph that `has` them.
 fn variable(offsets: impl Fn(u32, u32) -> u32, changes: &[u8]) -> Vec<u8> {
     let count = u32::from(FontRef::new(BLAKA).unwrap().maxp().unwrap().num_glyphs());

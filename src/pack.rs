@@ -30,6 +30,9 @@ const SHORT_NAMES: [(&[u8; 4], u8); 17] = [
 const NO_SHORT_NAME: u8 = 63;
 /// The format can also take outlines apart to make them smaller. We leave them as they are.
 const OUTLINES_AS_THEY_ARE: u8 = 3 << 6;
+/// The best compression takes up to three seconds for each megabyte, and a hostile font can have many. All of 325 fonts
+/// are smaller than this.
+const MAX_FOR_BEST: usize = 4 << 20;
 
 pub fn pack(font: &FontRef) -> io::Result<Vec<u8>> {
     const HEADER: usize = 48;
@@ -55,7 +58,7 @@ pub fn pack(font: &FontRef) -> io::Result<Vec<u8>> {
 
     let mut packed = Vec::new();
     let options = BrotliEncoderParams {
-        quality: 11,
+        quality: if all.len() > MAX_FOR_BEST { 9 } else { 11 },
         mode: BrotliEncoderMode::BROTLI_MODE_FONT,
         size_hint: all.len(),
         ..Default::default()
