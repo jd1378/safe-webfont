@@ -62,7 +62,12 @@ impl<'a> Sizes<'a> {
             return Some(*size);
         }
         let mut size = Size::default();
-        match self.loca.get_glyf(glyph, self.glyf).ok()? {
+        let glyph_data = self.loca.get_glyf(glyph, self.glyf).ok()?;
+        // Browsers refuse the whole font if a box ends before it starts.
+        if glyph_data.as_ref().is_some_and(|data| data.x_min() > data.x_max() || data.y_min() > data.y_max()) {
+            return None;
+        }
+        match glyph_data {
             None => {}
             Some(Glyph::Simple(outline)) => {
                 size.points = count_points(&outline)?;
@@ -109,7 +114,8 @@ impl<'a> Sizes<'a> {
     }
 }
 
-/// Nothing if the contours do not follow each other, or a step between two points does not fit into the file.
+/// Nothing if the contours do not follow each other, a step between two points does not fit into the file, or a point
+/// belongs to a cubic curve. Only few readers know those here, and browsers refuse them.
 fn count_points(outline: &SimpleGlyph) -> Option<usize> {
     let mut ends = outline.end_pts_of_contours().iter().map(|end| usize::from(end.get()) + 1);
     let count = ends.try_fold(0, |last, end| (end > last).then_some(end))?;
@@ -119,6 +125,9 @@ fn count_points(outline: &SimpleGlyph) -> Option<usize> {
     let (mut x, mut y, mut known) = (0i16, 0i16, 0);
     for point in outline.points().take(count) {
         point.x.checked_sub(x).and(point.y.checked_sub(y))?;
+        if point.cubic {
+            return None;
+        }
         (x, y, known) = (point.x, point.y, known + 1);
     }
     (known == count).then_some(count)

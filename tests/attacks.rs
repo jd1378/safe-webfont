@@ -309,9 +309,33 @@ fn sizes_that_do_not_fit_together_are_refused() {
         with(&[(tag, table)])
     };
     refuses(&change(b"head", 18, 0), Error::Damaged("head"));
+    refuses(&change(b"head", 12, 0), Error::Damaged("head"));
+    refuses(&change(b"head", 36, 0x7fff), Error::Damaged("head"));
+    refuses(&change(b"head", 42, 0x8000), Error::Damaged("head"));
     refuses(&change(b"hhea", 34, 0xffff), Error::Damaged("hhea"));
     refuses(&change(b"hhea", 34, 0), Error::Damaged("hmtx"));
     refuses(&with(&[(b"hmtx", vec![0; 8])]), Error::Damaged("hmtx"));
+}
+
+/// Browsers refuse such a font, so it must not come out as a usable one.
+#[test]
+fn glyphs_that_browsers_refuse_are_refused() {
+    let font = FontRef::new(BLAKA).unwrap();
+    let old = font.table_data(Tag::new(b"glyf")).unwrap().as_bytes();
+    let start = font.loca(None).unwrap().get_raw(0).unwrap() as usize;
+    let change = |at: usize, bytes: &[u8]| {
+        let mut glyf = old.to_vec();
+        glyf[start + at..][..bytes.len()].copy_from_slice(bytes);
+        with(&[(b"glyf", glyf)])
+    };
+    let number = |at: usize| usize::from(u16::from_be_bytes([old[start + at], old[start + at + 1]]));
+    // The box is behind the number of contours, and the flags are behind the ends of the contours and the code.
+    let contours = number(0);
+    let flags = 10 + 2 * contours + 2 + number(10 + 2 * contours);
+    clean(&change(2, &old[start + 2..start + 4]), &Options::new()).expect("nothing has changed");
+    refuses(&change(2, &[0x7f, 0xff]), Error::Damaged("glyf"));
+    refuses(&change(8, &[0x80, 0]), Error::Damaged("glyf"));
+    refuses(&change(flags, &[old[start + flags] | 0x80]), Error::Damaged("glyf"));
 }
 
 /// Of three kinds of marks, the one in the middle has no mark. The places for it have to go in every row.

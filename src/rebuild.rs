@@ -81,7 +81,9 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     head.index_to_loc_format = i16::from(format == LocaFormat::Long);
     without_code(&mut maxp);
     sizes.announce(&mut maxp);
-    if !(16..=16384).contains(&head.units_per_em) {
+    const MAGIC: u32 = 0x5f0f_3cf5;
+    let has_box = head.x_min <= head.x_max && head.y_min <= head.y_max;
+    if head.magic_number != MAGIC || !has_box || !(16..=16384).contains(&head.units_per_em) {
         return Err(Error::Damaged("head"));
     }
     let hhea: Hhea = font.hhea().map_err(damaged("hhea"))?.to_owned_table();
