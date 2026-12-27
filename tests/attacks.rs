@@ -375,6 +375,55 @@ fn changes_of_points_that_do_not_exist_are_refused() {
     }
 }
 
+#[test]
+fn numbers_of_changes_that_do_not_exist_are_refused() {
+    let axis = [b"wght".to_vec(), longs([100 << 16, 400 << 16, 900 << 16]), words(&[0, 1])].concat();
+    let fvar = [words(&[1, 0, 16, 2, 1, 20, 0, 8]), axis].concat();
+    let count = FontRef::new(BLAKA).unwrap().maxp().unwrap().num_glyphs();
+    // One part with this many changes of one byte.
+    let store = |changes: u16| {
+        let region = words(&[1, 1, 0, 0x4000, 0x4000]);
+        let header = [words(&[1]), longs([12]), words(&[1]), longs([22])].concat();
+        [header, region, words(&[changes, 0, 1, 0]), vec![0; changes.into()]].concat()
+    };
+    let hvar = |changes: u16, map: Option<u16>| {
+        let map_at = map.map_or(0, |_| 20 + store(changes).len() as u32);
+        let map = map.map_or(Vec::new(), |entry| [vec![0, 0x17], words(&[1, entry])].concat());
+        vec![(b"HVAR", [words(&[1, 0]), longs([20, map_at, 0, 0]), store(changes), map].concat())]
+    };
+    let mvar = |part: u16, number: u16| {
+        let record = [b"xhgt".to_vec(), words(&[part, number])].concat();
+        vec![(b"MVAR", [words(&[1, 0, 0, 8, 1, 20]), record, store(2)].concat())]
+    };
+    // The width of glyph 5, and a store in the other table.
+    let gpos = |part: u16, number: u16| {
+        let single = words(&[1, 4, 1, 0, 1, 8, 1, 8, 0x40, 14, 1, 1, 5, part, number, 0x8000]);
+        let gdef = [words(&[1, 3, 0, 0, 0, 0, 0]), longs([18]), store(2)].concat();
+        vec![(b"GPOS", rules(single)), (b"GDEF", gdef)]
+    };
+    let font = |mut tables: Vec<(&'static [u8; 4], Vec<u8>)>| {
+        tables.extend([(b"fvar", fvar.clone()), (b"GSUB", rules(words(&[0])))]);
+        if tables[0].0 != b"GPOS" {
+            tables.push((b"GPOS", rules(words(&[0]))));
+        }
+        with(&tables)
+    };
+    for fine in [hvar(count, None), hvar(2, Some(1)), mvar(0, 1), mvar(0xffff, 0xffff), gpos(0, 1)] {
+        clean(&font(fine), &Options::new()).expect("this change exists");
+    }
+    for (missing, table) in [
+        (hvar(count - 1, None), "HVAR"),
+        (hvar(2, Some(2)), "HVAR"),
+        (hvar(2, Some(0x100)), "HVAR"),
+        (mvar(0, 2), "MVAR"),
+        (mvar(1, 0), "MVAR"),
+        (gpos(0, 2), "GPOS"),
+        (gpos(1, 0), "GPOS"),
+    ] {
+        refuses(&font(missing), Error::Damaged(table));
+    }
+}
+
 /// A WOFF where all tables are the same bytes, without compression.
 #[test]
 fn packed_tables_that_share_bytes_are_refused() {

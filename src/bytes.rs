@@ -50,6 +50,17 @@ pub struct Budget {
     pub counts: Counts,
 }
 
+/// How many changes each part of a store has. A change is named by the number of the part, and its own.
+#[derive(Default)]
+pub struct Changes(pub Vec<usize>);
+
+impl Changes {
+    pub fn has(&self, part: usize, number: usize) -> Option<()> {
+        const NONE: (usize, usize) = (0xffff, 0xffff);
+        ((part, number) == NONE || self.0.get(part).is_some_and(|count| number < *count)).then_some(())
+    }
+}
+
 /// How many there are of what the tables name by number.
 #[derive(Default)]
 pub struct Counts {
@@ -57,6 +68,7 @@ pub struct Counts {
     pub lookups: usize,
     pub features: usize,
     pub mark_sets: usize,
+    pub changes: Changes,
 }
 
 /// Every table needs some memory of its own.

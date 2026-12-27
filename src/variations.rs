@@ -3,7 +3,7 @@
 use write_fonts::read::collections::IntSet;
 use write_fonts::read::types::GlyphId;
 
-use crate::bytes::{Budget, Table};
+use crate::bytes::{Budget, Changes, Table};
 
 /// Four points beside each outline stand for its width and height.
 const PHANTOM_POINTS: usize = 4;
@@ -153,7 +153,7 @@ fn skip_steps(data: Table, at: &mut usize, count: usize) -> Option<()> {
 }
 
 /// Checks a store of changes for distances. Without `axes`, the font does not change, and nobody reads the store.
-pub fn item_store(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()> {
+pub fn item_store(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<Changes> {
     const LONG_WORDS: usize = 0x8000;
     let count = table.size(6)?;
     let regions = table.from(table.long_size(2)?)?;
@@ -164,9 +164,11 @@ pub fn item_store(budget: &mut Budget, table: Table, axes: Option<usize>) -> Opt
     budget.read(table, 8 + 4 * count)?;
     budget.read(regions, region_count.checked_mul(regions.size(0)?)?.checked_mul(6)?.checked_add(4)?)?;
     budget.spend(8 * region_count)?;
+    let mut changes = Vec::new();
     for number in 0..count {
         let offset = table.long_size(8 + 4 * number)?;
         if offset == 0 {
+            changes.push(0);
             continue;
         }
         budget.count_group();
@@ -179,32 +181,43 @@ pub fn item_store(budget: &mut Budget, table: Table, axes: Option<usize>) -> Opt
         if words & !LONG_WORDS > columns || !known.all(|region| region.is_some_and(|region| region < region_count)) {
             return None;
         }
+        changes.push(items);
     }
-    Some(())
+    Some(Changes(changes))
 }
 
 /// The tables `HVAR` and `MVAR`.
 pub fn hvar(budget: &mut Budget, table: Table, axes: usize) -> Option<()> {
     budget.start_packing();
     budget.read(table, 20)?;
-    item_store(budget, table.from(table.long_size(4)?)?, Some(axes))?;
+    let changes = item_store(budget, table.from(table.long_size(4)?)?, Some(axes))?;
     for at in [8, 12, 16] {
         let offset = table.long_size(at)?;
         if offset != 0 {
-            index_map(budget, table.from(offset)?)?;
+            index_map(budget, table.from(offset)?, &changes)?;
         }
+    }
+    // Without a map for the widths, each glyph has the change of its own number.
+    if table.u32(8)? == 0 {
+        changes.has(0, budget.counts.glyphs.checked_sub(1)?)?;
     }
     if table.u32(0)? == 0x10000 { budget.can_be_packed() } else { None }
 }
 
-fn index_map(budget: &mut Budget, table: Table) -> Option<()> {
+fn index_map(budget: &mut Budget, table: Table, changes: &Changes) -> Option<()> {
     let (header, count) = match table.u8(0)? {
         0 => (4, table.size(2)?),
         1 => (6, table.long_size(2)?),
         _ => return None,
     };
-    let size = usize::from(table.u8(1)? >> 4 & 3) + 1;
-    budget.read(table, count.checked_mul(size)?.checked_add(header)?)
+    let format = table.u8(1)?;
+    let (size, bits) = (usize::from(format >> 4 & 3) + 1, (format & 0xf) + 1);
+    let end = count.checked_mul(size)?.checked_add(header)?;
+    budget.read(table, end)?;
+    table.0.get(header..end)?.chunks_exact(size).try_for_each(|entry| {
+        let entry = entry.iter().fold(0, |number, byte| number << 8 | u32::from(*byte));
+        changes.has((entry >> bits) as usize, (entry & ((1 << bits) - 1)) as usize)
+    })
 }
 
 pub fn mvar(budget: &mut Budget, table: Table, axes: usize) -> Option<()> {
@@ -218,6 +231,9 @@ pub fn mvar(budget: &mut Budget, table: Table, axes: usize) -> Option<()> {
     if store == 0 {
         return (count == 0).then_some(());
     }
-    item_store(budget, table.from(store)?, Some(axes))?;
+    let changes = item_store(budget, table.from(store)?, Some(axes))?;
+    for record in (0..count).map(|number| 12 + RECORD * number) {
+        changes.has(table.size(record + 4)?, table.size(record + 6)?)?;
+    }
     budget.can_be_packed()
 }

@@ -32,7 +32,7 @@ pub fn gpos(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()
     header(budget, table, axes, 9, position)
 }
 
-/// `GSUB` and `GPOS` name the sets of marks, so this one is checked first.
+/// `GSUB` and `GPOS` name the sets of marks and the changes, so this one is checked first.
 pub fn gdef(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()> {
     let minor = table.u16(2)?;
     if table.u16(0)? != 1 || !matches!(minor, 0 | 2 | 3) {
@@ -40,15 +40,16 @@ pub fn gdef(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()
     }
     budget.start_packing();
     budget.read(table, 12)?;
+    // The other tables name changes in this store.
+    if minor >= 3 && table.u32(14)? != 0 {
+        budget.counts.changes = variations::item_store(budget, table.from(table.long_size(14)?)?, axes)?;
+    }
     one(budget, table, 4, classes)?;
     one(budget, table, 6, |budget, list| glyph_list(budget, list, words))?;
     one(budget, table, 8, |budget, list| glyph_list(budget, list, |budget, list| offsets(budget, list, caret)))?;
     one(budget, table, 10, classes)?;
     if minor >= 2 {
         one(budget, table, 12, mark_sets)?;
-    }
-    if minor >= 3 && table.u32(14)? != 0 {
-        variations::item_store(budget, table.from(table.long_size(14)?)?, axes)?;
     }
     budget.can_be_packed()
 }
@@ -524,7 +525,10 @@ fn device(budget: &mut Budget, table: Table) -> Option<()> {
             let sizes = table.size(2)?.checked_sub(table.size(0)?)? + 1;
             budget.read(table, 6 + 2 * (sizes << format).div_ceil(16))
         }
-        0x8000 => budget.read(table, 6),
+        0x8000 => {
+            budget.read(table, 6)?;
+            budget.counts.changes.has(table.size(0)?, table.size(2)?)
+        }
         _ => None,
     }
 }
