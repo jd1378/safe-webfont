@@ -25,7 +25,7 @@ use write_fonts::{FontBuilder, FontWrite};
 
 use crate::bytes::{Budget, Table};
 use crate::sizes::Sizes;
-use crate::{Error, Webfont, kerning, layout, unpack, variations};
+use crate::{Error, Webfont, kerning, layout, pack, unpack, variations};
 
 const MAX_NAME: usize = 100;
 /// Licences can be long texts.
@@ -132,8 +132,9 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
         }
     }
 
-    let woff2 = ttf2woff2::encode(&new.build(), ttf2woff2::BrotliQuality::default());
-    let woff2 = woff2.map_err(|_| Error::Damaged("glyf"))?;
+    let new = new.build();
+    let new = FontRef::new(&new).map_err(|_| Error::Damaged("table directory"))?;
+    let woff2 = pack::pack(&new).map_err(|_| Error::Damaged("compression"))?;
     // Browsers refuse files that become more than a hundred times larger, and so does our reader.
     unpack::unpack(&woff2, usize::MAX)?;
     Ok(Webfont {

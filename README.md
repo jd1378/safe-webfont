@@ -104,7 +104,7 @@ Whether somebody may use a font on a website is between them and its maker. This
 - A few bytes of real fonts are changed at random, table by table, and no file may cause a panic. `ATTACK_SECONDS=60 cargo test damaged -- --nocapture` looks longer than the usual three seconds.
 - Before the first release, 37 free fonts for Persian, Arabic, and Latin were drawn in Chrome before and after. No pixel differed.
 
-It stands on [write-fonts and read-fonts](https://github.com/googlefonts/fontations) by Google Fonts, [wuff](https://crates.io/crates/wuff), and [ttf2woff2](https://crates.io/crates/ttf2woff2). This crate has no unsafe code. Some of those below it do.
+It stands on [write-fonts and read-fonts](https://github.com/googlefonts/fontations) by Google Fonts, [wuff](https://crates.io/crates/wuff), and [brotli](https://crates.io/crates/brotli). This crate has no unsafe code. Some of those below it do.
 
 ## Where a release comes from
 

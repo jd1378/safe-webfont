@@ -30,6 +30,7 @@
 mod bytes;
 mod kerning;
 mod layout;
+mod pack;
 mod rebuild;
 mod sizes;
 mod unpack;

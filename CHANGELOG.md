@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The bytes of a cleaned font are not part of what a version number promises: a new version of this crate, or of one it uses, can write the same font a little differently. A release may also refuse files that would do harm.
 
+## [Unreleased]
+
+- Writes WOFF2 with code of its own instead of the crate `ttf2woff2`, which leaves four crates fewer to trust. The files stay the same to the last byte.
+
 ## [1.0.0] - 2026-12-27
 
 First version.

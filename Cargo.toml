@@ -11,9 +11,9 @@ categories = ["web-programming", "graphics", "parser-implementations"]
 exclude = ["/.github", "/tests"]
 
 [dependencies]
+brotli = { version = "9", default-features = false, features = ["std"] }
 brotli-decompressor = "6"
 flate2 = "1"
-ttf2woff2 = { version = "0.14", default-features = false }
 write-fonts = { version = "0.56", features = ["read"] }
 wuff = { version = "0.2", default-features = false }
 
