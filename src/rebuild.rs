@@ -191,11 +191,14 @@ fn check_layout(font: &FontRef, axes: Option<usize>) -> Result<(), Error> {
 
 fn avar(font: &FontRef, axes: usize) -> Result<Avar, Error> {
     let old = font.avar().map_err(damaged("avar"))?;
+    // Version 2 has a store that can grow without end, and our reader mixes it up with the axes.
+    if (old.version().major, old.version().minor) != (1, 0) {
+        return Err(Error::Damaged("avar"));
+    }
     let mut new: Avar = old.to_owned_table();
     // Our reader goes on to the end of the table, and takes what stands there for more axes.
     new.axis_segment_maps.truncate(axes);
-    // Version 2 cannot be written without that mistake.
-    if old.version().major != 1 || usize::from(old.axis_count()) != axes || new.axis_segment_maps.len() != axes {
+    if usize::from(old.axis_count()) != axes || new.axis_segment_maps.len() != axes {
         return Err(Error::Damaged("avar"));
     }
     Ok(new)

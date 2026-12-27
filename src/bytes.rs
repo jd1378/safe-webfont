@@ -36,26 +36,46 @@ impl<'a> Table<'a> {
 pub struct Budget {
     bytes: usize,
     glyphs: usize,
+    tables: usize,
+    groups: usize,
 }
 
 /// Every table needs some memory of its own.
 const TABLE: usize = 16;
+/// The most that one of the 325 fonts needs is 2.3 million.
+const MAX_PACKING: usize = 32 << 20;
 
 impl Budget {
     /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and a tenth of the glyphs.
     pub fn new() -> Self {
-        Self { bytes: 8 << 20, glyphs: 4 << 20 }
+        Self { bytes: 8 << 20, glyphs: 4 << 20, tables: 0, groups: 0 }
     }
 
     /// The table has this many bytes, and they are paid for.
     pub fn read(&mut self, table: Table, length: usize) -> Option<()> {
         table.0.get(..length)?;
+        self.tables += 1;
         self.spend(length + TABLE)
     }
 
     pub fn spend(&mut self, bytes: usize) -> Option<()> {
         self.bytes = self.bytes.checked_sub(bytes)?;
         Some(())
+    }
+
+    /// From here on, tables are counted for one large table.
+    pub fn start_packing(&mut self) {
+        (self.tables, self.groups) = (0, 0);
+    }
+
+    /// Subtables, and whatever has an offset of 32 bits.
+    pub fn count_group(&mut self) {
+        self.groups += 1;
+    }
+
+    /// `write-fonts` can look at all tables again for every group that it moves.
+    pub fn can_be_packed(&self) -> Option<()> {
+        (self.tables.checked_mul(self.groups)? <= MAX_PACKING).then_some(())
     }
 
     /// A few bytes can stand for all glyphs from one number to another.

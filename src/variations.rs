@@ -111,6 +111,10 @@ fn moved_points(data: Table, at: &mut usize, points: usize) -> Option<usize> {
     }
     if count & 0x80 != 0 {
         count = (count & 0x7f) << 8 | next(at)?;
+        // Some readers would take this for all points, and others for none.
+        if count == 0 {
+            return None;
+        }
     }
     let (mut known, mut point) = (0, 0);
     while known < count {
@@ -161,6 +165,7 @@ pub fn item_store(budget: &mut Budget, table: Table, axes: Option<usize>) -> Opt
         if offset == 0 {
             continue;
         }
+        budget.count_group();
         let data = table.from(offset)?;
         let (items, words, columns) = (data.size(0)?, data.size(2)?, data.size(4)?);
         let row = columns + (words & !LONG_WORDS);
@@ -176,6 +181,7 @@ pub fn item_store(budget: &mut Budget, table: Table, axes: Option<usize>) -> Opt
 
 /// The tables `HVAR` and `MVAR`.
 pub fn hvar(budget: &mut Budget, table: Table, axes: usize) -> Option<()> {
+    budget.start_packing();
     budget.read(table, 20)?;
     item_store(budget, table.from(table.long_size(4)?)?, Some(axes))?;
     for at in [8, 12, 16] {
@@ -184,7 +190,7 @@ pub fn hvar(budget: &mut Budget, table: Table, axes: usize) -> Option<()> {
             index_map(budget, table.from(offset)?)?;
         }
     }
-    (table.u16(0)? == 1).then_some(())
+    if table.u32(0)? == 0x10000 { budget.can_be_packed() } else { None }
 }
 
 fn index_map(budget: &mut Budget, table: Table) -> Option<()> {
@@ -200,9 +206,14 @@ fn index_map(budget: &mut Budget, table: Table) -> Option<()> {
 pub fn mvar(budget: &mut Budget, table: Table, axes: usize) -> Option<()> {
     const RECORD: usize = 8;
     let (size, count, store) = (table.size(6)?, table.size(8)?, table.size(10)?);
-    if table.u16(0)? != 1 || (count > 0 && size != RECORD) {
+    if table.u32(0)? != 0x10000 || (count > 0 && size != RECORD) {
         return None;
     }
+    budget.start_packing();
     budget.read(table, 12 + RECORD * count)?;
-    if store != 0 { item_store(budget, table.from(store)?, Some(axes)) } else { (count == 0).then_some(()) }
+    if store == 0 {
+        return (count == 0).then_some(());
+    }
+    item_store(budget, table.from(store)?, Some(axes))?;
+    budget.can_be_packed()
 }

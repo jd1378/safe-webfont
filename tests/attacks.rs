@@ -72,6 +72,52 @@ fn conditions_that_contain_each_other_are_refused() {
     refuses(&with(&[(b"GSUB", [header, variations, conditions].concat())]), Error::Damaged("GSUB"));
 }
 
+/// The libraries know newer versions of some tables, with more offsets. If nobody checks those, all limits are in vain.
+#[test]
+fn versions_that_are_not_checked_are_refused() {
+    // All lists are empty.
+    let newer = |minor: u16| [words(&[1, minor, 26, 26, 26]), vec![0; 20]].concat();
+    clean(&with(&[(b"GSUB", newer(1)), (b"GPOS", newer(1))]), &Options::new()).expect("these are checked");
+    refuses(&with(&[(b"GSUB", newer(2))]), Error::Damaged("GSUB"));
+    refuses(&with(&[(b"GPOS", newer(2))]), Error::Damaged("GPOS"));
+
+    // The same for forms that depend on the weight.
+    let variations = |minor: u16| [words(&[1, 1, 22, 22, 22]), longs([14]), words(&[1, minor]), vec![0; 12]].concat();
+    clean(&with(&[(b"GSUB", variations(0))]), &Options::new()).expect("this is checked");
+    refuses(&with(&[(b"GSUB", variations(1))]), Error::Damaged("GSUB"));
+    refuses(&with(&[(b"GPOS", variations(1))]), Error::Damaged("GPOS"));
+
+    for version in [[1, 1], [2, 0]] {
+        let avar = [words(&version), words(&[0, 1, 0]), vec![0; 8]].concat();
+        let axis = [b"wght".to_vec(), longs([100 << 16, 400 << 16, 900 << 16]), words(&[0, 1])].concat();
+        let fvar = [words(&[1, 0, 16, 2, 1, 20, 0, 8]), axis].concat();
+        refuses(&with(&[(b"fvar", fvar), (b"avar", avar)]), Error::Damaged("avar"));
+    }
+}
+
+/// Thousands of subtables with thousands of tables each: none is large, but each moves all others.
+#[test]
+fn rules_that_take_minutes_to_write_are_refused() {
+    const SUBTABLES: u16 = 3000;
+    const GLYPHS: u16 = 40;
+    // Each glyph becomes two others.
+    let coverage = words(&[2, 1, 1, GLYPHS, 0]);
+    let sequences_at = 6 + 2 * GLYPHS + 10;
+    let offsets: Vec<u16> = (0..GLYPHS).map(|glyph| sequences_at + 6 * glyph).collect();
+    let subtable =
+        [words(&[1, 6 + 2 * GLYPHS, GLYPHS]), words(&offsets), coverage, words(&[2, 1, 2]).repeat(GLYPHS.into())];
+    let subtable = subtable.concat();
+    let mut lookup = [words(&[1, 4, 7, 0, SUBTABLES])].concat();
+    let places = 6 + 2 * SUBTABLES;
+    lookup.extend((0..SUBTABLES).flat_map(|number| (places + 8 * number).to_be_bytes()));
+    for number in 0..u32::from(SUBTABLES) {
+        let left = 8 * (u32::from(SUBTABLES) - number);
+        lookup.extend([words(&[1, 2]), longs([left + number * subtable.len() as u32])].concat());
+    }
+    lookup.extend(subtable.repeat(SUBTABLES.into()));
+    refuses(&with(&[(b"GSUB", rules(lookup))]), Error::Damaged("GSUB"));
+}
+
 /// Every glyph has the same twenty thousand rules, and all of them are the same long one.
 #[test]
 fn rules_that_take_hours_to_follow_are_refused() {
@@ -161,8 +207,9 @@ fn changes_of_points_that_do_not_exist_are_refused() {
     let twice = glyph(&[2, 1, 0, 0]);
     let without_steps = [words(&[1, 10, 4, 0xa000, 0x4000]), vec![1, 0x80, 0x7f, 0xff]].concat();
     let with_more = [glyph(&[1, 0, 0]), b"what is this?".to_vec()].concat();
+    let none_or_all = [words(&[1, 10, 2, 0xa000, 0x4000]), vec![0x80, 0]].concat();
     let shared_that_is_missing = [words(&[1, 8, 0, 7]), vec![0; 4]].concat();
-    for changes in [far, twice, without_steps, with_more, shared_that_is_missing] {
+    for changes in [far, twice, without_steps, with_more, none_or_all, shared_that_is_missing] {
         refuses(&font(&changes), Error::Damaged("gvar"));
     }
 }
@@ -197,4 +244,41 @@ fn sizes_that_do_not_fit_together_are_refused() {
     refuses(&change(b"hhea", 34, 0xffff), Error::Damaged("hhea"));
     refuses(&change(b"hhea", 34, 0), Error::Damaged("hmtx"));
     refuses(&with(&[(b"hmtx", vec![0; 8])]), Error::Damaged("hmtx"));
+}
+
+/// Of three kinds of marks, the one in the middle has no mark. The places for it have to go in every row.
+#[test]
+fn kinds_of_marks_without_marks_leave_no_gap() {
+    use write_fonts::read::tables::gpos::{MarkBasePosFormat1, PositionLookup, PositionSubtables};
+    // Marks 1 and 2 of kinds 0 and 2, and bases 3 and 4 with three places each. The number of a place is its distance.
+    let anchor = |distance: u16| words(&[1, distance, 0]);
+    let marks = [words(&[2, 0, 10, 2, 16]), anchor(1), anchor(2)].concat();
+    let bases = [words(&[2]), words(&[14, 20, 26, 32, 38, 44]), (10..16).flat_map(anchor).collect()].concat();
+    let header = words(&[1, 12, 20, 3, 28, 28 + marks.len() as u16]);
+    let subtable = [header, words(&[1, 2, 1, 2]), words(&[1, 2, 3, 4]), marks, bases].concat();
+    let font = clean(&with(&[(b"GPOS", rules([words(&[1, 4, 4, 0, 1, 8]), subtable].concat()))]), &Options::new());
+    let font = wuff::decompress_woff2_with_custom_brotli(&font.unwrap().woff2, &mut |packed, _| {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut brotli_decompressor::Decompressor::new(packed, 4096), &mut bytes)?;
+        Ok(bytes)
+    });
+    let font = font.unwrap();
+    let gpos = FontRef::new(&font).unwrap().gpos().unwrap();
+    let lookup: PositionLookup = gpos.lookup_list().unwrap().lookups().get(0).unwrap();
+    let PositionSubtables::MarkToBase(tables) = lookup.subtables().unwrap() else { panic!("another kind of rule") };
+    let table: MarkBasePosFormat1 = match tables.get(0).unwrap() {
+        write_fonts::read::tables::gpos::MarkBasePos::Format1(table) => table,
+        _ => panic!("another format"),
+    };
+    let kinds: Vec<u16> = table.mark_array().unwrap().mark_records().iter().map(|mark| mark.mark_class()).collect();
+    assert_eq!((table.mark_class_count(), kinds), (2, vec![0, 1]));
+    let bases = table.base_array().unwrap();
+    let rows = bases.base_records().iter().map(|row| {
+        let anchors = row.unwrap().base_anchors(bases.offset_data()).iter().map(|anchor| match anchor {
+            Some(Ok(anchor)) => anchor.x_coordinate(),
+            _ => -1,
+        });
+        anchors.collect::<Vec<_>>()
+    });
+    assert_eq!(rows.collect::<Vec<_>>(), [[10, 12], [13, 15]]);
 }

@@ -3,6 +3,9 @@
 //! The libraries below follow every offset, however often it leads to the same place and however deep. So everything is
 //! read here once, with a limit. Nothing in this file calls itself. Every function returns nothing if the table breaks
 //! the rules or is too large.
+//!
+//! The libraries know newer versions of these tables, with more offsets than are read here. So every version and format
+//! that is not named here is refused.
 
 use crate::bytes::{Budget, Table};
 use crate::variations;
@@ -34,6 +37,7 @@ pub fn gdef(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()
     if table.u16(0)? != 1 || !matches!(minor, 0 | 2 | 3) {
         return None;
     }
+    budget.start_packing();
     budget.read(table, 12)?;
     one(budget, table, 4, classes)?;
     one(budget, table, 6, |budget, list| glyph_list(budget, list, words))?;
@@ -45,16 +49,18 @@ pub fn gdef(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()
     if minor >= 3 && table.u32(14)? != 0 {
         variations::item_store(budget, table.from(table.long_size(14)?)?, axes)?;
     }
-    Some(())
+    budget.can_be_packed()
 }
 
 type Rules = fn(&mut Budget, Table, u16) -> Option<()>;
 
 fn header(budget: &mut Budget, table: Table, extension: u16, rules: Rules) -> Option<()> {
-    let has_variations = table.u16(2)? >= 1;
-    if table.u16(0)? != 1 {
-        return None;
-    }
+    let has_variations = match table.u32(0)? {
+        0x10000 => false,
+        0x10001 => true,
+        _ => return None,
+    };
+    budget.start_packing();
     budget.read(table, if has_variations { 14 } else { 10 })?;
     one(budget, table, 4, |budget, list| tagged(budget, list, script))?;
     one(budget, table, 6, |budget, list| tagged(budget, list, feature))?;
@@ -72,7 +78,7 @@ fn header(budget: &mut Budget, table: Table, extension: u16, rules: Rules) -> Op
     if has_variations && table.u32(10)? != 0 {
         feature_variations(budget, table.from(table.long_size(10)?)?)?;
     }
-    Some(())
+    budget.can_be_packed()
 }
 
 /// A list of names of four letters, each with a table.
@@ -103,6 +109,9 @@ fn feature(budget: &mut Budget, table: Table) -> Option<()> {
 
 /// For letters that change their form when the font gets bolder.
 fn feature_variations(budget: &mut Budget, table: Table) -> Option<()> {
+    if table.u32(0)? != 0x10000 {
+        return None;
+    }
     let count = table.long_size(4)?;
     budget.read(table, count.checked_mul(8)?.checked_add(8)?)?;
     for record in (0..count).map(|number| 8 + 8 * number) {
@@ -110,7 +119,9 @@ fn feature_variations(budget: &mut Budget, table: Table) -> Option<()> {
             let conditions = table.from(table.long_size(record)?)?;
             let count = conditions.size(0)?;
             budget.read(conditions, 2 + 4 * count)?;
+            budget.count_group();
             for number in 0..count {
+                budget.count_group();
                 let condition = conditions.from(conditions.long_size(2 + 4 * number)?)?;
                 // The other formats contain each other without end, and no browser needs them.
                 if condition.u16(0)? != 1 {
@@ -123,7 +134,9 @@ fn feature_variations(budget: &mut Budget, table: Table) -> Option<()> {
             let features = table.from(table.long_size(record + 4)?)?;
             let count = features.size(4)?;
             budget.read(features, 6 + 6 * count)?;
+            budget.count_group();
             for number in 0..count {
+                budget.count_group();
                 feature(budget, features.from(features.long_size(6 + 6 * number + 2)?)?)?;
             }
         }
@@ -142,6 +155,7 @@ fn lookup(budget: &mut Budget, table: Table, extension: u16, rules: Rules) -> Op
             continue;
         }
         let subtable = table.from(offset)?;
+        budget.count_group();
         if kind != extension {
             rules(budget, subtable, kind)?;
             continue;
@@ -414,7 +428,10 @@ fn mark_sets(budget: &mut Budget, table: Table) -> Option<()> {
     budget.read(table, 4 + 4 * count)?;
     (0..count).try_for_each(|number| match table.long_size(4 + 4 * number)? {
         0 => Some(()),
-        offset => coverage(budget, table.from(offset)?),
+        offset => {
+            budget.count_group();
+            coverage(budget, table.from(offset)?)
+        }
     })
 }
 
