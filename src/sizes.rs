@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use write_fonts::read::tables::glyf::{Glyf, Glyph, SimpleGlyph};
+use write_fonts::read::tables::glyf::{Anchor, Glyf, Glyph, SimpleGlyph};
 use write_fonts::read::tables::loca::Loca;
 use write_fonts::read::types::GlyphId;
 use write_fonts::tables::maxp::Maxp;
@@ -74,8 +74,14 @@ impl<'a> Sizes<'a> {
                 size.contours = outline.end_pts_of_contours().len();
             }
             Some(Glyph::Composite(whole)) => {
-                for part in whole.components() {
-                    let part = self.at_level(part.glyph, level + 1)?;
+                for component in whole.components() {
+                    let part = self.at_level(component.glyph, level + 1)?;
+                    // Hangs a point of this part on one of those before.
+                    if let Anchor::Point { base, component: own } = component.anchor
+                        && (usize::from(base) >= size.points || usize::from(own) >= part.points)
+                    {
+                        return None;
+                    }
                     size.points += part.points;
                     size.contours += part.contours;
                     size.parts += 1;

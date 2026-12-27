@@ -338,6 +338,32 @@ fn glyphs_that_browsers_refuse_are_refused() {
     refuses(&change(flags, &[old[start + flags] | 0x80]), Error::Damaged("glyf"));
 }
 
+/// Two parts, of which the second hangs with a point on a point of the first.
+#[test]
+fn parts_that_hang_on_missing_points_are_refused() {
+    let font = FontRef::new(BLAKA).unwrap();
+    let count = font.maxp().unwrap().num_glyphs();
+    let mut head = font.table_data(Tag::new(b"head")).unwrap().as_bytes().to_vec();
+    head[51] = 1;
+    // Glyph 0 is a triangle, glyph 1 has the two parts, and the others are empty.
+    let triangle = [words(&[1, 0, 0, 100, 100, 2, 0]), vec![0x37, 0x37, 0x37, 0, 50, 50, 0, 100, 0, 0]].concat();
+    let hang = |on: u8, own: u8| {
+        let parts = [words(&[0x22, 0, 0]), words(&[0, 0]), vec![on, own]].concat();
+        let glyf = [triangle.clone(), words(&[0xffff, 0, 0, 100, 100]), parts].concat();
+        let end = glyf.len() as u32;
+        let loca = longs((0..=count).map(|glyph| [0, triangle.len() as u32, end][usize::from(glyph.min(2))]));
+        with(&[(b"head", head.clone()), (b"loca", loca), (b"glyf", glyf), (b"cmap", first_glyph_is_a())])
+    };
+    clean(&hang(2, 2), &Options::new()).expect("these points exist");
+    refuses(&hang(3, 0), Error::Damaged("glyf"));
+    refuses(&hang(0, 3), Error::Damaged("glyf"));
+}
+
+/// The letter A is glyph 1, and there are no others.
+fn first_glyph_is_a() -> Vec<u8> {
+    [words(&[0, 1, 3, 10]), longs([12]), words(&[12, 0]), longs([28, 0, 1, 0x41, 0x41, 1])].concat()
+}
+
 /// The short table is for PostScript outlines, and does not say how large the glyphs are.
 #[test]
 fn a_short_table_of_sizes_becomes_a_full_one() {
