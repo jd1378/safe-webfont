@@ -279,6 +279,18 @@ fn characters_keep_the_forms_that_a_selector_gives_them() {
     assert_eq!(outline(&new, 21), (Vec::new(), 0), "nothing leads to this one");
 }
 
+#[test]
+fn characters_that_only_have_colours_are_left_out() {
+    let old = FontRef::new(BLAKA).unwrap();
+    let empty = (1..).find(|glyph| outline(&old, *glyph) == (Vec::new(), 0)).unwrap() as u16;
+    let table = cmap(&[characters(3, 10, &[(' ', empty), ('A', 1), ('😀', empty)])]);
+    let coloured = with(&[(b"cmap", table.clone()), (b"COLR", words(&[0; 7]))]);
+    assert_eq!(cleaned(&coloured, &Options::new()).0.characters, " A".chars().collect());
+    assert_eq!(clean(&coloured, &Options::new().keep(['😀'])), Err(Error::NoCharacters));
+    // Without colours, it is empty because somebody wanted that.
+    assert!(cleaned(&with(&[(b"cmap", table)]), &Options::new()).0.has("😀"));
+}
+
 /// Old fonts have joined letters, and letters with marks, as characters. They can still have rules for other scripts.
 #[test]
 fn ready_forms_stay_if_there_are_no_rules_for_them() {

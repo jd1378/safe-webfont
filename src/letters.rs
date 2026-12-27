@@ -125,3 +125,11 @@ pub fn ready_forms(wanted: &BTreeSet<char>, gsub: &BTreeSet<Tag>, gpos: &BTreeSe
     add('\u{e01}'..='\u{e5b}', has(gsub, b"thai"), &['\u{f700}'..='\u{f71a}', '\u{f880}'..='\u{f89e}']);
     forms
 }
+
+/// Characters that hide, join, turn text around, or select another form of the character before them.
+pub fn is_unseen(character: char) -> bool {
+    character.is_control()
+        || matches!(character, '\u{ad}' | '\u{61c}' | '\u{feff}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}')
+        || matches!(character, '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+        || matches!(character, '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}')
+}

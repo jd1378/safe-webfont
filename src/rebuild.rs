@@ -65,7 +65,8 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     let axes = axes(&font)?;
     check_layout(&font, axes)?;
 
-    let characters = characters(&font, keep, u32::from(maxp.num_glyphs))?;
+    let mut characters = characters(&font, keep, u32::from(maxp.num_glyphs))?;
+    drop_colour_only(&font, &loca, &glyf, &mut characters)?;
     let sequences = font.cmap().ok().and_then(|cmap| Sequences::read(&cmap, &characters, maxp.num_glyphs.into()));
     let sequences = sequences.ok_or(Error::Damaged("cmap"))?;
     let wanted = characters.values().copied().chain(sequences.glyphs());
@@ -287,6 +288,24 @@ fn characters(font: &FontRef, keep: Option<&BTreeSet<char>>, count: u32) -> Resu
         all.retain(|character, _| keep.contains(character) || forms.iter().any(|range| range.contains(character)));
     }
     if all.is_empty() { Err(Error::NoCharacters) } else { Ok(all) }
+}
+
+/// Without its colours, a character that has no outline would be an empty place. The next font can show it.
+fn drop_colour_only(
+    font: &FontRef,
+    loca: &OldLoca,
+    glyf: &OldGlyf,
+    characters: &mut BTreeMap<char, GlyphId>,
+) -> Result<(), Error> {
+    const COLOURS: [Tag; 4] = [Tag::new(b"COLR"), Tag::new(b"CBDT"), Tag::new(b"sbix"), Tag::new(b"SVG ")];
+    if COLOURS.iter().all(|table| font.data_for_tag(*table).is_none()) {
+        return Ok(());
+    }
+    characters.retain(|character, glyph| {
+        let is_empty = matches!(loca.get_glyf(*glyph, glyf), Ok(None));
+        !is_empty || character.is_whitespace() || letters::is_unseen(*character)
+    });
+    if characters.is_empty() { Err(Error::NoCharacters) } else { Ok(()) }
 }
 
 /// The scripts and the features that a table has rules for.

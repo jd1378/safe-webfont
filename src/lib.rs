@@ -100,14 +100,7 @@ impl Webfont {
     /// Whether it can show all of this text. Characters it lacks come from the next font in `font-family`. Those that
     /// nobody sees, such as the end of a line or the sign that separates Persian letters, are never missing.
     pub fn has(&self, text: &str) -> bool {
-        // Those that hide, join, turn text around, or select another form of the character before them.
-        let is_unseen = |character: char| {
-            character.is_control()
-                || matches!(character, '\u{ad}' | '\u{61c}' | '\u{feff}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}')
-                || matches!(character, '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
-                || matches!(character, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
-        };
-        text.chars().all(|character| is_unseen(character) || self.characters.contains(&character))
+        text.chars().all(|character| letters::is_unseen(character) || self.characters.contains(&character))
     }
 }
 

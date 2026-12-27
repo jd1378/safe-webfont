@@ -72,7 +72,7 @@ A variable font stays variable: it becomes one WOFF2 with the same axes and thei
 
 - Programs for hinting: `fpgm`, `prep`, `cvt`, and the instructions of each glyph. Screens of today do not need them. On old Windows devices without high density, small text can look a little softer.
 - Glyphs that none of the letters needs. The numbers of the others stay, because all rules use them.
-- Colours, bitmaps, and SVG: a colour font becomes a plain one.
+- Colours, bitmaps, and SVG: a colour font becomes a plain one. Characters that have nothing but colours, as in most fonts for emoji, are left out, so that the next font shows them.
 - Everything for vertical text, the old `kern` table (kerning in `GPOS` stays), names of glyphs, digital signatures, and tables that this crate does not know.
 - Texts in the font other than its names, copyright, trademark, maker, and licence. Those stay, because most free licences ask for it.
 - Ready styles of variable fonts, such as "Bold". They are for menus in design programs. Every weight still works.
