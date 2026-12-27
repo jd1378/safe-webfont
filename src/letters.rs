@@ -1,6 +1,9 @@
 //! What browsers look up in a font instead of the characters of a text.
 
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
+
+use write_fonts::read::types::Tag;
 
 /// Browsers take these signs apart, because their parts stand on two sides of a letter. Without the parts, there would be
 /// an empty box, or a sign on one side only. Each text is a sign, and then its parts.
@@ -102,4 +105,23 @@ pub fn looked_up(wanted: &BTreeSet<char>) -> BTreeSet<char> {
         }
     }
     all
+}
+
+/// Some fonts bring joined letters, or letters with their marks, as characters of their own instead of rules. Browsers use
+/// them if there are no rules for the script. `gsub` and `gpos` are the scripts and features that there are rules for.
+pub fn ready_forms(wanted: &BTreeSet<char>, gsub: &BTreeSet<Tag>, gpos: &BTreeSet<Tag>) -> Vec<RangeInclusive<char>> {
+    let has = |table: &BTreeSet<Tag>, tag: &[u8; 4]| table.contains(&Tag::new(tag));
+    let mut forms = Vec::new();
+    let mut add = |letters: RangeInclusive<char>, has_rules: bool, ready: &[RangeInclusive<char>]| {
+        if !has_rules && wanted.range(letters).next().is_some() {
+            forms.extend_from_slice(ready);
+        }
+    };
+    let joins = [b"isol", b"init", b"medi", b"fina"].iter().any(|feature| has(gsub, feature));
+    add('\u{600}'..='\u{6ff}', joins, &['\u{fb50}'..='\u{fdff}', '\u{fe70}'..='\u{fefe}']);
+    let places_marks = has(gpos, b"hebr") && has(gpos, b"mark");
+    add('\u{5b0}'..='\u{5ea}', places_marks, std::slice::from_ref(&('\u{fb1d}'..='\u{fb4f}')));
+    // Marks that move out of the way of tall letters: those of Windows, and those of the Macintosh.
+    add('\u{e01}'..='\u{e5b}', has(gsub, b"thai"), &['\u{f700}'..='\u{f71a}', '\u{f880}'..='\u{f89e}']);
+    forms
 }

@@ -219,6 +219,24 @@ fn characters_that_stand_for_others_bring_them() {
     }
 }
 
+/// Old fonts have joined letters, and letters with marks, as characters. They can still have rules for other scripts.
+#[test]
+fn ready_forms_stay_if_there_are_no_rules_for_them() {
+    let letters = ['ب', '\u{fe8f}', '\u{fe90}', '\u{fe91}', '\u{fe92}', 'ב', '\u{5bc}', '\u{fb31}'];
+    let letters = letters.into_iter().chain(['ป', '\u{e35}', '\u{f702}', '\u{f892}']).zip(1..).collect::<Vec<_>>();
+    let font = with(&[(b"cmap", cmap(&[characters(3, 10, &letters)])), (b"GSUB", rules(b"liga", &[]))]);
+    let old = FontRef::new(&font).unwrap();
+    for (text, glyphs) in [("ببب", &[3, 5, 4][..]), ("ב\u{5bc}", &[8]), ("ป\u{e35}", &[9, 11])] {
+        let (_, new) = cleaned(&font, &Options::new().keep(text.chars()));
+        let shown: Vec<u32> = places(&font, text).iter().map(|place| place.0).collect();
+        assert_eq!(shown, glyphs, "{text}");
+        assert_eq!(places(&font, text), places(&new, text), "{text}");
+        for glyph in shown {
+            assert_eq!(outline(&old, glyph), outline(&FontRef::new(&new).unwrap(), glyph), "{text}, glyph {glyph}");
+        }
+    }
+}
+
 /// Some tools leave the tables there when they have taken all rules out.
 #[test]
 fn tables_without_rules_are_fine() {

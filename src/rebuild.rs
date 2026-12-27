@@ -7,6 +7,7 @@ use write_fonts::read::collections::IntSet;
 use write_fonts::read::tables::cmap::{CmapSubtable, PlatformId};
 use write_fonts::read::tables::fvar::VariationAxisRecord;
 use write_fonts::read::tables::glyf::{Glyf as OldGlyf, Glyph as OldGlyph};
+use write_fonts::read::tables::layout::{FeatureList, ScriptList};
 use write_fonts::read::tables::loca::Loca as OldLoca;
 use write_fonts::read::types::{GlyphId, NameId, Tag, Version16Dot16};
 use write_fonts::read::{FontRef, ReadError, TableProvider, TopLevelTable};
@@ -263,13 +264,19 @@ fn characters(font: &FontRef, keep: Option<&BTreeSet<char>>, count: u32) -> Resu
             return Err(Error::NoCharacters);
         }
         let keep = letters::looked_up(keep);
-        // Without rules for joining, browsers join Arabic letters with these ready forms, if the font has them.
-        let is_arabic = |character: &char| ('\u{600}'..='\u{6ff}').contains(character);
-        let joins_with_forms = font.gsub().is_err() && keep.iter().any(is_arabic);
-        let is_form = |character| matches!(character, '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}');
-        all.retain(|character, _| keep.contains(character) || joins_with_forms && is_form(*character));
+        let gsub = font.gsub().map(|table| tags(table.script_list(), table.feature_list()));
+        let gpos = font.gpos().map(|table| tags(table.script_list(), table.feature_list()));
+        let forms = letters::ready_forms(&keep, &gsub.unwrap_or_default(), &gpos.unwrap_or_default());
+        all.retain(|character, _| keep.contains(character) || forms.iter().any(|range| range.contains(character)));
     }
     if all.is_empty() { Err(Error::NoCharacters) } else { Ok(all) }
+}
+
+/// The scripts and the features that a table has rules for.
+fn tags(scripts: Result<ScriptList, ReadError>, features: Result<FeatureList, ReadError>) -> BTreeSet<Tag> {
+    let scripts = scripts.iter().flat_map(|list| list.script_records()).map(|script| script.script_tag());
+    let features = features.iter().flat_map(|list| list.feature_records()).map(|feature| feature.feature_tag());
+    scripts.chain(features).collect()
 }
 
 /// The glyphs of these characters, all forms they can take, and the parts they are made of.
