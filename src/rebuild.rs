@@ -24,7 +24,7 @@ use write_fonts::{FontBuilder, FontWrite};
 
 use crate::bytes::{Budget, Table};
 use crate::sizes::Sizes;
-use crate::{Error, Webfont, closure, kerning, layout, pack, unpack, variations};
+use crate::{Error, Webfont, closure, kerning, layout, letters, pack, unpack, variations};
 
 const MAX_NAME: usize = 100;
 /// Licences can be long texts.
@@ -259,6 +259,10 @@ fn characters(font: &FontRef, keep: Option<&BTreeSet<char>>, count: u32) -> Resu
         }
     }
     if let Some(keep) = keep {
+        if !keep.iter().any(|character| all.contains_key(character)) {
+            return Err(Error::NoCharacters);
+        }
+        let keep = letters::looked_up(keep);
         // Without rules for joining, browsers join Arabic letters with these ready forms, if the font has them.
         let is_arabic = |character: &char| ('\u{600}'..='\u{6ff}').contains(character);
         let joins_with_forms = font.gsub().is_err() && keep.iter().any(is_arabic);

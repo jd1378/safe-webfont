@@ -171,6 +171,54 @@ fn rules(feature: &[u8; 4], lookups: &[Vec<u8>]) -> Vec<u8> {
     [words(&[1, 0]), words(&at), scripts, features, words(&[count]), words(&offsets), lookups.concat()].concat()
 }
 
+/// A table of characters for one platform. Each has the glyph with its number.
+fn characters(platform: u16, encoding: u16, letters: &[(char, u16)]) -> (Vec<u8>, Vec<u8>) {
+    let long = |number: usize| (number as u32).to_be_bytes();
+    let sorted: std::collections::BTreeMap<_, _> = letters.iter().copied().collect();
+    let groups = sorted.iter().flat_map(|(letter, glyph)| {
+        [long(*letter as usize), long(*letter as usize), long(usize::from(*glyph))].concat()
+    });
+    let length = long(16 + 12 * letters.len());
+    let table = [&words(&[12, 0]), &length[..], &[0; 4], &long(letters.len()), &groups.collect::<Vec<_>>()].concat();
+    (words(&[platform, encoding]), table)
+}
+
+fn cmap(tables: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+    let mut end = 4 + 8 * tables.len() as u32;
+    let mut records = words(&[0, tables.len() as u16]);
+    for (platform, table) in tables {
+        records.extend(platform);
+        records.extend(end.to_be_bytes());
+        end += table.len() as u32;
+    }
+    tables.iter().fold(records, |all, (_, table)| [all, table.clone()].concat())
+}
+
+/// Browsers do not look for these characters themselves, but for others.
+#[test]
+fn characters_that_stand_for_others_bring_them() {
+    let brackets = "سلام (دنیا";
+    let (_, new) = cleaned(VAZIRMATN, &Options::new().keep(brackets.chars()));
+    assert_eq!(places(&plain(VAZIRMATN), brackets), places(&new, brackets));
+
+    // A Thai sign that is always written as two, and a Tamil one with a part on each side of its letter.
+    let letters = [('น', 1), ('า', 2), ('ำ', 3), ('ํ', 4), ('க', 5), ('ா', 6), ('ெ', 7), ('ொ', 8)];
+    // Signs only move in a font that has rules for their script.
+    let mut gsub = rules(b"liga", &[]);
+    gsub[12..16].copy_from_slice(b"taml");
+    let font = with(&[(b"cmap", cmap(&[characters(3, 10, &letters)])), (b"GSUB", gsub)]);
+    for (text, glyphs) in [("นำ", [1, 4, 2]), ("கொ", [7, 5, 6])] {
+        let (font, new) = (&font, cleaned(&font, &Options::new().keep(text.chars())).1);
+        let shown: Vec<u32> = places(font, text).iter().map(|place| place.0).collect();
+        assert_eq!(shown, glyphs, "{text}");
+        assert_eq!(places(font, text), places(&new, text), "{text}");
+        for glyph in glyphs {
+            let [old, new] = [font, &new].map(|font| outline(&FontRef::new(font).unwrap(), glyph));
+            assert_eq!(old, new, "{text}, glyph {glyph}");
+        }
+    }
+}
+
 /// Some tools leave the tables there when they have taken all rules out.
 #[test]
 fn tables_without_rules_are_fine() {

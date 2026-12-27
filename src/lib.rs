@@ -31,6 +31,7 @@ mod bytes;
 mod closure;
 mod kerning;
 mod layout;
+mod letters;
 mod pack;
 mod rebuild;
 mod sizes;
@@ -62,6 +63,10 @@ impl Options {
 
     /// Only these characters stay, with every form they take beside each other. Those the font does not have are no error.
     /// A second call adds to the first.
+    ///
+    /// Characters that browsers show in place of these stay too: the parts of signs that stand on two sides of a letter,
+    /// and the other one of two brackets, for text from right to left. A letter with an accent, such as "é", is a
+    /// character of its own. If texts can also have "e" and then the accent, keep all three.
     pub fn keep(mut self, characters: impl IntoIterator<Item = char>) -> Self {
         self.keep.get_or_insert_default().extend(characters);
         self
