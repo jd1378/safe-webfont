@@ -1,0 +1,131 @@
+//! Turns a font file that somebody uploaded into a small WOFF2 that is safe to hand to visitors.
+//!
+//! A font is a small program: it can carry code for hinting, and its tables have been used to take over devices. This
+//! crate passes nothing on as it came. It reads every table that a browser needs with safe Rust, checks it, writes it
+//! anew, and leaves out everything else. The same step makes the file small, because only the letters you ask for stay.
+//!
+//! ```no_run
+//! use safe_webfont::{Options, clean};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let upload = std::fs::read("Vazirmatn[wght].ttf")?;
+//! let options = Options::new().keep((' '..='~').chain("سلام دنیا".chars()));
+//! let font = clean(&upload, &options)?;
+//!
+//! println!("{}: {} bytes, weights {:?}", font.name, font.woff2.len(), font.weights);
+//! std::fs::write("vazirmatn.woff2", &font.woff2)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! It takes TTF, WOFF, and WOFF2 with TrueType outlines, also variable ones. See the README for what is left out.
+//!
+//! One font takes between 0.05 and 1 second of computing. In an async server, call it where blocking is allowed, such as
+//! `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake of ours, into an error.
+
+mod kerning;
+mod rebuild;
+mod unpack;
+mod variations;
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::ops::RangeInclusive;
+
+/// What to keep, and how large a file may be.
+#[derive(Debug, Clone)]
+pub struct Options {
+    keep: Option<BTreeSet<char>>,
+    max_unpacked: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { keep: None, max_unpacked: 16 * 1024 * 1024 }
+    }
+}
+
+impl Options {
+    /// Keeps every letter, and reads fonts of up to 16 MiB unpacked.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Only these characters stay, with every form they take beside each other. Those the font does not have are no error.
+    /// A second call adds to the first.
+    pub fn keep(mut self, characters: impl IntoIterator<Item = char>) -> Self {
+        self.keep.get_or_insert_default().extend(characters);
+        self
+    }
+
+    /// The most bytes of the font without compression. A small WOFF can promise gigabytes.
+    pub fn max_unpacked(mut self, bytes: usize) -> Self {
+        self.max_unpacked = bytes;
+        self
+    }
+}
+
+/// A font that is ready for a website.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Webfont {
+    /// The file to serve, as `font/woff2`.
+    pub woff2: Vec<u8>,
+    /// The name of the family that the font gives itself, for people. At most 100 characters without control characters.
+    /// It is text of whoever made the file: escape it like any other.
+    pub name: String,
+    /// The lightest and the boldest it can be, from 1 to 1000. For a font that is not variable, both are its own weight.
+    pub weights: RangeInclusive<u16>,
+    /// The characters it can show.
+    pub characters: BTreeSet<char>,
+}
+
+impl Webfont {
+    /// Whether it can show all of this text. Characters it lacks come from the next font in `font-family`.
+    pub fn has(&self, text: &str) -> bool {
+        text.chars().all(|character| self.characters.contains(&character))
+    }
+}
+
+/// Why a file is not usable. The text is short English for logs or people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// Not a TTF, WOFF, or WOFF2 file.
+    NotAFont,
+    /// An OpenType font with PostScript outlines, usually an `.otf`. Most such fonts exist as TTF or WOFF2 too.
+    PostScriptOutlines,
+    /// Larger than [`Options::max_unpacked`].
+    TooLarge,
+    /// It has none of the characters to keep.
+    NoCharacters,
+    /// This part of the font is missing, or breaks the rules.
+    Damaged(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAFont => f.write_str("not a TTF, WOFF, or WOFF2 font"),
+            Self::PostScriptOutlines => {
+                f.write_str("a font with PostScript outlines (OTF), only TrueType outlines work")
+            }
+            Self::TooLarge => f.write_str("the font is too large"),
+            Self::NoCharacters => f.write_str("the font has none of the wanted characters"),
+            Self::Damaged(part) => write!(f, "the font is damaged ({part})"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Reads a font and writes it anew.
+pub fn clean(file: &[u8], options: &Options) -> Result<Webfont, Error> {
+    let tables = unpack::unpack(file, options.max_unpacked)?;
+    rebuild::rebuild(&tables, options.keep.as_ref())
+}
+
+/// The example in the README has to work too.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

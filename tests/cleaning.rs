@@ -1,0 +1,249 @@
+//! What a cleaned font still does, and what it no longer has.
+
+use std::collections::BTreeSet;
+use std::panic::catch_unwind;
+use std::time::{Duration, Instant};
+
+use harfrust::{Buffer, Font, ShapeOptions, ShaperFont, shape};
+use safe_webfont::{Error, Options, Webfont, clean};
+use write_fonts::read::tables::glyf::{CurvePoint, Glyph};
+use write_fonts::read::types::{GlyphId, Tag};
+use write_fonts::read::{FontRef, TableProvider};
+
+/// Static, from an old tool. Its kerning has kinds of letters that no letter belongs to, and it has a second table of
+/// characters for the Macintosh.
+const SHABNAM: &[u8] = include_bytes!("fonts/shabnam.woff");
+/// Variable, from light to bold.
+const VAZIRMATN: &[u8] = include_bytes!("fonts/vazirmatn.woff2");
+/// Plain tables, with code for hinting.
+const BLAKA: &[u8] = include_bytes!("fonts/blaka.ttf");
+const FONTS: [(&str, &[u8]); 3] = [("Shabnam", SHABNAM), ("Vazirmatn", VAZIRMATN), ("Blaka", BLAKA)];
+
+/// Joined letters, marks above others, Latin pairs that move together, and an accent that the browser puts on.
+const TEXTS: [&str; 5] = ["چلوکباب کوبیده با برنج", "مُحَمَّد لا الله خانهٔ", "۳۹۵٬۰۰۰ تومان؟", "AVATAR To Wa. fi", "é 0123"];
+
+fn persian() -> Options {
+    Options::new()
+        .keep((' '..='~').chain('\u{a0}'..='\u{ff}').chain('\u{300}'..='\u{30c}').chain('\u{600}'..='\u{6ff}'))
+}
+
+fn plain(font: &[u8]) -> Vec<u8> {
+    match &font[..4] {
+        b"wOF2" => wuff::decompress_woff2_with_custom_brotli(font, &mut |packed, _| {
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut brotli_decompressor::Decompressor::new(packed, 4096), &mut bytes)?;
+            Ok(bytes)
+        })
+        .unwrap(),
+        b"wOFF" => wuff::decompress_woff1_with_custom_z(font, &mut |packed, _| {
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(packed), &mut bytes)?;
+            Ok(bytes)
+        })
+        .unwrap(),
+        _ => font.to_vec(),
+    }
+}
+
+fn cleaned(font: &[u8], options: &Options) -> (Webfont, Vec<u8>) {
+    let font = clean(font, options).unwrap();
+    let plain = plain(&font.woff2);
+    (font, plain)
+}
+
+/// Which glyphs stand where.
+fn places(font: &[u8], text: &str) -> Vec<(u32, i32, i32, i32)> {
+    let font = Font::new(font.to_vec(), 0).unwrap();
+    let mut buffer = Buffer::new();
+    buffer.push_str(text);
+    buffer.guess_segment_properties();
+    shape(&ShaperFont::new(&font), &mut buffer, ShapeOptions::new()).unwrap();
+    let places = buffer.glyph_positions().iter();
+    buffer.glyph_infos().iter().zip(places).map(|(g, p)| (g.glyph_id, p.x_advance, p.x_offset, p.y_offset)).collect()
+}
+
+/// How the outline becomes bolder.
+fn changes<'a>(font: &FontRef<'a>, glyph: u32) -> Option<&'a [u8]> {
+    font.gvar().ok()?.data_for_gid(GlyphId::new(glyph)).unwrap().map(|data| data.as_bytes())
+}
+
+fn outline(font: &FontRef, glyph: u32) -> (Vec<CurvePoint>, usize) {
+    match font.loca(None).unwrap().get_glyf(GlyphId::new(glyph), &font.glyf().unwrap()).unwrap() {
+        Some(Glyph::Simple(simple)) => (simple.points().collect(), 0),
+        Some(Glyph::Composite(whole)) => (Vec::new(), whole.components().count()),
+        None => (Vec::new(), 0),
+    }
+}
+
+#[test]
+fn text_looks_the_same_afterwards() {
+    for (name, file) in FONTS {
+        let (old, (_, new)) = (plain(file), cleaned(file, &persian()));
+        let (old_font, new_font) = (FontRef::new(&old).unwrap(), FontRef::new(&new).unwrap());
+        for text in TEXTS {
+            let glyphs = places(&old, text);
+            assert_eq!(glyphs, places(&new, text), "{name}: {text}");
+            for (glyph, ..) in glyphs {
+                assert_eq!(outline(&old_font, glyph), outline(&new_font, glyph), "{name}: {text}, glyph {glyph}");
+                assert_eq!(changes(&old_font, glyph), changes(&new_font, glyph), "{name}: {text}, glyph {glyph}");
+            }
+        }
+        let shared = |font: &FontRef| {
+            let tuples = font.gvar().ok()?.shared_tuples().unwrap().tuples();
+            Some(tuples.iter().map(|tuple| format!("{:?}", tuple.unwrap().values())).collect::<Vec<_>>())
+        };
+        assert_eq!(shared(&old_font), shared(&new_font), "{name}");
+    }
+}
+
+#[test]
+fn only_what_browsers_need_stays() {
+    let known = [
+        "GDEF", "GPOS", "GSUB", "HVAR", "MVAR", "OS/2", "avar", "cmap", "fvar", "gasp", "glyf", "gvar", "head", "hhea",
+    ];
+    let known: BTreeSet<_> = known.into_iter().chain(["hmtx", "loca", "maxp", "name", "post"]).collect();
+    for (name, file) in FONTS {
+        let (_, new) = cleaned(file, &persian());
+        let new = FontRef::new(&new).unwrap();
+        for table in new.table_directory().table_records() {
+            assert!(known.contains(table.tag().to_string().as_str()), "{name} still has {}", table.tag());
+        }
+        assert_eq!(new.maxp().unwrap().max_size_of_instructions(), Some(0));
+        let (loca, glyf) = (new.loca(None).unwrap(), new.glyf().unwrap());
+        for glyph in 0..new.maxp().unwrap().num_glyphs() {
+            let code = match loca.get_glyf(glyph.into(), &glyf).unwrap() {
+                Some(Glyph::Simple(simple)) => simple.instructions().len(),
+                Some(Glyph::Composite(whole)) => whole.instructions().map_or(0, <[u8]>::len),
+                None => 0,
+            };
+            assert_eq!(code, 0, "{name}, glyph {glyph}");
+        }
+    }
+    let has_code = |table: &[u8; 4]| FontRef::new(BLAKA).unwrap().table_data(Tag::new(table)).is_some();
+    assert!(has_code(b"prep"), "otherwise this test shows nothing");
+}
+
+#[test]
+fn only_the_wanted_letters_stay() {
+    let (all, _) = cleaned(SHABNAM, &Options::new());
+    let (few, plain) = cleaned(SHABNAM, &Options::new().keep("سلام".chars()).keep(['A', '漢']));
+    assert_eq!(few.characters, "سلامA".chars().collect());
+    assert!(few.has("سالم") && !few.has("سلام B") && all.has("سلام B"));
+    assert!(few.woff2.len() * 2 < all.woff2.len(), "{} of {}", few.woff2.len(), all.woff2.len());
+
+    // The numbers stay, so that the rules for joining still fit. The outlines of the others are gone.
+    let new = FontRef::new(&plain).unwrap();
+    let glyphs = u32::from(new.maxp().unwrap().num_glyphs());
+    let drawn = (0..glyphs).filter(|glyph| outline(&new, *glyph) != (Vec::new(), 0)).count();
+    assert!((5..60).contains(&drawn), "{drawn}");
+    assert_eq!(clean(SHABNAM, &Options::new().keep(['漢'])), Err(Error::NoCharacters));
+}
+
+#[test]
+fn a_font_says_who_made_it_and_how_bold_it_is() {
+    let (shabnam, plain) = cleaned(SHABNAM, &persian());
+    assert_eq!((shabnam.name.as_str(), shabnam.weights), ("Shabnam", 400..=400));
+    assert_eq!(cleaned(VAZIRMATN, &persian()).0.weights, 400..=700);
+
+    let new = FontRef::new(&plain).unwrap();
+    let names = new.name().unwrap();
+    let kept: BTreeSet<_> = names.name_record().iter().map(|record| record.name_id().to_u16()).collect();
+    assert!(kept.contains(&0) && kept.contains(&13), "copyright and licence: {kept:?}");
+}
+
+#[test]
+fn cleaning_twice_changes_nothing() {
+    for (name, file) in FONTS {
+        let (once, _) = cleaned(file, &persian());
+        let (twice, _) = cleaned(&once.woff2, &persian());
+        assert!(once == twice, "{name}");
+    }
+}
+
+#[test]
+fn other_files_are_refused() {
+    for file in [&b""[..], b"<svg onload=alert(1)>", b"\x89PNG\r\n\x1a\n", b"ttcf\0\x01\0\0"] {
+        assert_eq!(clean(file, &Options::new()), Err(Error::NotAFont));
+    }
+    assert_eq!(clean(b"OTTO\0\x01", &Options::new()), Err(Error::PostScriptOutlines));
+    assert_eq!(clean(BLAKA, &Options::new().max_unpacked(BLAKA.len() - 1)), Err(Error::TooLarge));
+    assert_eq!(clean(VAZIRMATN, &Options::new().max_unpacked(60_000)), Err(Error::TooLarge));
+    for (_, file) in FONTS {
+        assert!(matches!(clean(&file[..file.len() / 2], &Options::new()), Err(Error::Damaged(_))));
+    }
+}
+
+/// A WOFF with one table of zeros. `promised` is its size in the header.
+fn zeros(size: usize, promised: u32) -> Vec<u8> {
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    std::io::copy(&mut std::io::Read::take(std::io::repeat(0), size as u64), &mut packed).unwrap();
+    let packed = packed.finish().unwrap();
+    let length = packed.len() as u32;
+    let mut file = b"wOFF\0\x01\0\0".to_vec();
+    file.extend((44 + 20 + length).to_be_bytes());
+    file.extend([0, 1, 0, 0]);
+    file.extend((28 + promised).to_be_bytes());
+    file.extend([0; 24]);
+    file.extend(b"glyf");
+    for number in [64, length, promised, 0] {
+        file.extend(number.to_be_bytes());
+    }
+    file.extend(packed);
+    file
+}
+
+#[test]
+fn a_small_file_cannot_fill_the_memory() {
+    const SIZE: usize = 100 << 20;
+    let bomb = zeros(SIZE, SIZE as u32);
+    assert!(bomb.len() < SIZE / 500);
+    assert_eq!(clean(&bomb, &Options::new()), Err(Error::TooLarge));
+    // This one promises little, and brings a lot.
+    assert_eq!(clean(&zeros(SIZE, SIZE as u32 / 100), &Options::new()), Err(Error::Damaged("compression")));
+}
+
+/// Changes a few bytes of real fonts, again and again, in one table after the other. `ATTACK_SECONDS=60` looks longer.
+#[test]
+fn damaged_fonts_never_panic() {
+    let seconds = std::env::var("ATTACK_SECONDS").ok().and_then(|text| text.parse().ok()).unwrap_or(3);
+    std::thread::scope(|scope| {
+        for (name, file) in FONTS {
+            scope.spawn(move || attack(name, &plain(file), seconds));
+            scope.spawn(move || attack(name, file, seconds));
+        }
+    });
+}
+
+fn attack(name: &str, file: &[u8], seconds: u64) {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    let mut places = vec![0..file.len().min(600), 0..file.len()];
+    if let Ok(font) = FontRef::new(file) {
+        let tables = font.table_directory().table_records().iter();
+        // The start of a table says how to read the rest.
+        places
+            .extend(tables.map(|table| table.offset() as usize..(table.offset() + table.length().min(3000)) as usize));
+    }
+    let options = persian();
+    let (until, mut tries, mut fine) = (Instant::now() + Duration::from_secs(seconds), 0, 0);
+    while Instant::now() < until {
+        let place = &places[tries % places.len()];
+        let changes: Vec<(usize, u8)> = (0..=random(4))
+            .map(|_| (place.start + random(place.len()), [0, 1, 0x7f, 0x80, 0xff, random(256) as u8][random(6)]))
+            .collect();
+        let mut damaged = file.to_vec();
+        changes.iter().for_each(|(at, value)| damaged[*at] = *value);
+        let from = Instant::now();
+        let result = catch_unwind(|| clean(&damaged, &options));
+        assert!(result.is_ok(), "{name}, {} bytes: {changes:?}", file.len());
+        assert!(from.elapsed() < Duration::from_secs(20), "{name}, {} bytes: {changes:?}", file.len());
+        fine += usize::from(matches!(result, Ok(Ok(_))));
+        tries += 1;
+    }
+    println!("{name}, {} bytes: {tries} damaged, {fine} of them still usable", file.len());
+}

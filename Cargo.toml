@@ -1,0 +1,33 @@
+[package]
+name = "safe-webfont"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Turns a font file that somebody uploaded into a small, safe WOFF2: every table is read and written anew, code and unused letters are left out"
+license = "MIT"
+repository = "https://github.com/jd1378/safe-webfont"
+keywords = ["font", "woff2", "webfont", "subset", "sanitize"]
+categories = ["web-programming", "graphics", "parser-implementations"]
+exclude = ["/.github", "/tests"]
+
+[dependencies]
+brotli-decompressor = "6"
+flate2 = "1"
+ttf2woff2 = { version = "0.14", default-features = false }
+write-fonts = { version = "0.56", features = ["read"] }
+wuff = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+# To see that text still joins and stands as before.
+harfrust = "0.16"
+
+# Packing with Brotli takes minutes without this.
+[profile.dev.package."*"]
+opt-level = 3
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

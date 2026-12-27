@@ -1,0 +1,91 @@
+# safe-webfont
+
+Turns a font file that somebody uploaded into a small WOFF2 that is safe to hand to visitors.
+
+It is for you if people can choose a font for their pages on your site: shops, profiles, documents, invitations. A font is more than drawings. It can carry programs for hinting, and its tables have been used to take over the devices that open them. It is also often ten times larger than the page around it. This crate does both jobs in one step:
+
+- **Nothing is passed on as it came.** Every table that a browser needs is read with safe Rust, checked, and written anew. Everything else is left out.
+- **Only the letters you ask for stay,** with all the forms they take beside each other. Arabic and Persian text still joins, and kerning still works.
+- **Text looks the same.** Outlines, distances, and the change from light to bold are not touched.
+- **Refused files do no harm.** A font that breaks the rules gives an error. A small file that unpacks to gigabytes is stopped by a limit.
+
+## Example
+
+```rust,no_run
+use safe_webfont::{Options, clean};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let upload = std::fs::read("Vazirmatn[wght].ttf")?;
+    let options = Options::new()
+        .keep(' '..='~')
+        .keep('\u{600}'..='\u{6ff}')
+        .max_unpacked(8 * 1024 * 1024);
+    let font = clean(&upload, &options)?;
+
+    println!("{}: {} bytes, weights {:?}", font.name, font.woff2.len(), font.weights);
+    if !font.has("سلام") {
+        println!("Persian text will come from the next font in font-family");
+    }
+    std::fs::write("vazirmatn.woff2", &font.woff2)?;
+    Ok(())
+}
+```
+
+Without `keep`, every letter stays. The result also says what a `@font-face` rule needs:
+
+```css
+@font-face {
+  font-family: Own;
+  src: url(/fonts/vazirmatn.woff2) format("woff2");
+  font-weight: 100 900; /* font.weights */
+  font-display: swap;
+}
+```
+
+From the command line: `cargo run --release --example clean -- in.ttf out.woff2 "letters to keep"`.
+
+## What it takes
+
+| File | |
+|---|---|
+| TTF, WOFF, WOFF2 with TrueType outlines | yes, also variable ones |
+| OTF, or WOFF with PostScript outlines (`CFF`) | no, `Error::PostScriptOutlines` |
+| Collections (`.ttc`) | no, `Error::NotAFont` |
+
+## What is left out
+
+- Programs for hinting: `fpgm`, `prep`, `cvt`, and the instructions of each glyph. Screens of today do not need them. On old Windows devices without high density, small text can look a little softer.
+- Glyphs that none of the letters needs. The numbers of the others stay, because all rules use them.
+- Colours, bitmaps, and SVG: a colour font becomes a plain one.
+- Everything for vertical text, the old `kern` table (kerning in `GPOS` stays), names of glyphs, digital signatures, and tables that this crate does not know.
+- Texts in the font other than its names, copyright, trademark, maker, and licence. Those stay, because most free licences ask for it.
+
+## Sizes
+
+With the letters of Persian, Arabic, and Western Europe:
+
+| Font | Before | After |
+|---|---|---|
+| Vazirmatn, variable, TTF | 241 KB | 90 KB |
+| Noto Sans Arabic, variable, TTF | 845 KB | 184 KB |
+| Scheherazade New, TTF | 332 KB | 64 KB |
+| Lalezar, TTF | 290 KB | 39 KB |
+| Shabnam, WOFF | 46 KB | 24 KB |
+
+## In a server
+
+One font takes between 0.05 and 1 second of computing. In an async server, call `clean` where blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake in this crate or below it, into an error. Limit the size of uploads before you read them, and how many fonts are cleaned at the same time.
+
+Whether somebody may use a font on a website is between them and its maker. This crate does not look at that.
+
+## How it is checked
+
+- Text in Persian and Latin is shaped with [harfrust](https://crates.io/crates/harfrust) before and after: the same glyphs have to stand at the same places with the same outlines.
+- A few bytes of real fonts are changed at random, table by table, and no file may cause a panic. `ATTACK_SECONDS=60 cargo test damaged -- --nocapture` looks longer than the usual three seconds.
+- Before the first release, 37 free fonts for Persian, Arabic, and Latin were drawn in Chrome before and after. No pixel differed.
+
+It stands on [write-fonts and read-fonts](https://github.com/googlefonts/fontations) by Google Fonts, [wuff](https://crates.io/crates/wuff), and [ttf2woff2](https://crates.io/crates/ttf2woff2). This crate has no unsafe code.
+
+## License
+
+[MIT](LICENSE). The fonts in `tests/fonts` have their own licences beside them, and are not part of the published crate.
