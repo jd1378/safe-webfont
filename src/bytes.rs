@@ -1,0 +1,66 @@
+//! Numbers in a table, and a limit on how much of it is read.
+
+/// A table from its first byte on. What comes after it in the file can follow. Reading past the end gives nothing.
+#[derive(Clone, Copy)]
+pub struct Table<'a>(pub &'a [u8]);
+
+impl<'a> Table<'a> {
+    pub fn u8(self, at: usize) -> Option<u8> {
+        self.0.get(at).copied()
+    }
+
+    pub fn u16(self, at: usize) -> Option<u16> {
+        Some(u16::from_be_bytes(*self.0.get(at..)?.first_chunk()?))
+    }
+
+    pub fn u32(self, at: usize) -> Option<u32> {
+        Some(u32::from_be_bytes(*self.0.get(at..)?.first_chunk()?))
+    }
+
+    /// A number that counts something or says where it is.
+    pub fn size(self, at: usize) -> Option<usize> {
+        self.u16(at).map(usize::from)
+    }
+
+    pub fn long_size(self, at: usize) -> Option<usize> {
+        usize::try_from(self.u32(at)?).ok()
+    }
+
+    pub fn from(self, at: usize) -> Option<Self> {
+        self.0.get(at..).map(Table)
+    }
+}
+
+/// Tables can point to the same bytes again and again, and each time they are copied. So a small file could ask for
+/// gigabytes. Every byte counts here as often as something points to it.
+pub struct Budget {
+    bytes: usize,
+    glyphs: usize,
+}
+
+/// Every table needs some memory of its own.
+const TABLE: usize = 16;
+
+impl Budget {
+    /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and a tenth of the glyphs.
+    pub fn new() -> Self {
+        Self { bytes: 8 << 20, glyphs: 4 << 20 }
+    }
+
+    /// The table has this many bytes, and they are paid for.
+    pub fn read(&mut self, table: Table, length: usize) -> Option<()> {
+        table.0.get(..length)?;
+        self.spend(length + TABLE)
+    }
+
+    pub fn spend(&mut self, bytes: usize) -> Option<()> {
+        self.bytes = self.bytes.checked_sub(bytes)?;
+        Some(())
+    }
+
+    /// A few bytes can stand for all glyphs from one number to another.
+    pub fn spend_glyphs(&mut self, count: usize) -> Option<()> {
+        self.glyphs = self.glyphs.checked_sub(count)?;
+        Some(())
+    }
+}

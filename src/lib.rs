@@ -23,8 +23,13 @@
 //! One font takes between 0.03 and 1.3 seconds of computing in a release build. In an async server, call it where
 //! blocking is allowed, such as `tokio::task::spawn_blocking`. That also turns a panic, which would be a mistake of
 //! ours, into an error.
+//!
+//! Nothing can stop it halfway, so a hostile file can take some seconds. If strangers upload many files, run it in a
+//! process of its own, with limits for memory and time.
 
+mod bytes;
 mod kerning;
+mod layout;
 mod rebuild;
 mod sizes;
 mod unpack;
@@ -60,7 +65,8 @@ impl Options {
         self
     }
 
-    /// The most bytes of the font without compression. A small WOFF can promise gigabytes.
+    /// The most bytes of the font without compression, and of the file. A small WOFF can promise gigabytes. This is not a
+    /// limit of memory: a hostile font can take some hundred megabytes, about ten times this number.
     pub fn max_unpacked(mut self, bytes: usize) -> Self {
         self.max_unpacked = bytes;
         self
@@ -73,8 +79,8 @@ impl Options {
 pub struct Webfont {
     /// The file to serve, as `font/woff2`.
     pub woff2: Vec<u8>,
-    /// The name of the family that the font gives itself, for people. At most 100 characters without control characters.
-    /// It is text of whoever made the file: escape it like any other.
+    /// The name of the family that the font gives itself, for people. At most 100 characters, without those that hide or
+    /// turn text around. It can be empty. It is text of whoever made the file: escape it like any other.
     pub name: String,
     /// The lightest and the boldest it can be, from 1 to 1000. For a font that is not variable, both are its own weight.
     pub weights: RangeInclusive<u16>,
@@ -83,9 +89,11 @@ pub struct Webfont {
 }
 
 impl Webfont {
-    /// Whether it can show all of this text. Characters it lacks come from the next font in `font-family`.
+    /// Whether it can show all of this text. Characters it lacks come from the next font in `font-family`. Those that
+    /// nobody sees, such as the end of a line or the sign that separates Persian letters, are never missing.
     pub fn has(&self, text: &str) -> bool {
-        text.chars().all(|character| self.characters.contains(&character))
+        let is_unseen = |character: char| character.is_control() || matches!(character, '\u{200c}' | '\u{200d}');
+        text.chars().all(|character| is_unseen(character) || self.characters.contains(&character))
     }
 }
 
@@ -121,10 +129,24 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Only the part that is used takes memory.
+const STACK: usize = 256 << 20;
+
 /// Reads a font and writes it anew.
 pub fn clean(file: &[u8], options: &Options) -> Result<Webfont, Error> {
     let tables = unpack::unpack(file, options.max_unpacked)?;
-    rebuild::rebuild(&tables, options.keep.as_ref())
+    let rebuild = || rebuild::rebuild(&tables, options.keep.as_ref());
+    if cfg!(target_family = "wasm") {
+        return rebuild();
+    }
+    // `write-fonts` calls itself once for every table when it puts them into an order. If a stack is full, the whole
+    // program ends, so it gets one that is large enough for all tables that `Budget` allows.
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, rebuild);
+        let result = thread.map_err(|_| Error::TooLarge)?.join();
+        // It also has its own ways to give up on a font.
+        result.unwrap_or(Err(Error::Damaged("rules between tables")))
+    })
 }
 
 /// The example in the README has to work too.

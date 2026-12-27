@@ -10,6 +10,8 @@ use write_fonts::tables::maxp::Maxp;
 /// More than rich calligraphy needs, also for a glyph with all its parts.
 const MAX_POINTS: usize = 5000;
 const MAX_PARTS: usize = 60;
+/// All parts of parts together. Each has to be drawn, also if it is empty.
+const MAX_ALL_PARTS: usize = 1000;
 /// Parts that have parts themselves. Fonts have one or two levels.
 const MAX_DEPTH: usize = 6;
 
@@ -19,10 +21,16 @@ pub struct Size {
     points: usize,
     contours: usize,
     parts: usize,
+    all_parts: usize,
     depth: usize,
 }
 
 impl Size {
+    /// The points that the glyph brings itself.
+    pub fn own_points(&self) -> usize {
+        if self.parts > 0 { 0 } else { self.points }
+    }
+
     /// What the table of variations can move: the parts of a glyph that is made of others, or else its points.
     pub fn movable(&self) -> usize {
         if self.parts > 0 { self.parts } else { self.points }
@@ -65,8 +73,13 @@ impl<'a> Sizes<'a> {
                     size.points += part.points;
                     size.contours += part.contours;
                     size.parts += 1;
+                    size.all_parts += part.all_parts + 1;
                     size.depth = size.depth.max(part.depth + 1);
-                    if size.points > MAX_POINTS || size.parts > MAX_PARTS || size.depth > MAX_DEPTH {
+                    if size.points > MAX_POINTS
+                        || size.parts > MAX_PARTS
+                        || size.all_parts > MAX_ALL_PARTS
+                        || size.depth > MAX_DEPTH
+                    {
                         return None;
                     }
                 }

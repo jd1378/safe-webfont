@@ -11,6 +11,7 @@ First version.
 - Reads TTF, WOFF, and WOFF2 with TrueType outlines, also variable ones, and writes WOFF2.
 - Keeps only the wanted characters, with their joined forms, ligatures, marks, and kerning.
 - Leaves out hinting programs and every table that browsers do not need.
-- Refuses damaged fonts, files that unpack to more than a limit, and glyphs that contain themselves or are absurdly large.
+- Refuses damaged fonts, files that unpack to more than a limit, and files that ask for endless memory or time: tables that share bytes or overlap, glyphs and rules that contain each other, and glyphs that are absurdly large.
+- Reads the changes between light and bold to the last byte, and refuses those of points that do not exist.
 - Says the name, the weights, and the characters of the font.
 - Is published from GitHub Actions, with signed attestations of where the file was built and what it depends on.

@@ -128,6 +128,7 @@ fn only_the_wanted_letters_stay() {
     let (all, _) = cleaned(SHABNAM, &Options::new());
     let (few, plain) = cleaned(SHABNAM, &Options::new().keep("سلام".chars()).keep(['A', '漢']));
     assert_eq!(few.characters, "سلامA".chars().collect());
+    assert!(few.has("سالم\u{200c}سلام\n"), "what nobody sees is not missing");
     assert!(few.has("سالم") && !few.has("سلام B") && all.has("سلام B"));
     assert!(few.woff2.len() * 2 < all.woff2.len(), "{} of {}", few.woff2.len(), all.woff2.len());
 
@@ -268,6 +269,13 @@ fn a_small_file_cannot_fill_the_memory() {
 /// Changes a few bytes of real fonts, again and again, in one table after the other. `ATTACK_SECONDS=60` looks longer.
 #[test]
 fn damaged_fonts_never_panic() {
+    // `clean` turns a panic into an error. Here we want to see it.
+    let panics = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (seen, print) = (panics.clone(), std::panic::take_hook());
+    std::panic::set_hook(Box::new(move |panic| {
+        seen.lock().unwrap().push(panic.to_string());
+        print(panic);
+    }));
     let seconds = std::env::var("ATTACK_SECONDS").ok().and_then(|text| text.parse().ok()).unwrap_or(3);
     std::thread::scope(|scope| {
         for (name, file) in FONTS {
@@ -275,6 +283,7 @@ fn damaged_fonts_never_panic() {
             scope.spawn(move || attack(name, file, seconds));
         }
     });
+    assert_eq!(*panics.lock().unwrap(), Vec::<String>::new());
 }
 
 fn attack(name: &str, file: &[u8], seconds: u64) {

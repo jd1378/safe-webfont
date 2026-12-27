@@ -5,14 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use write_fonts::from_obj::ToOwnedTable;
 use write_fonts::read::collections::IntSet;
 use write_fonts::read::tables::cmap::{CmapSubtable, PlatformId};
+use write_fonts::read::tables::fvar::VariationAxisRecord;
 use write_fonts::read::tables::glyf::{Glyf as OldGlyf, Glyph as OldGlyph};
+use write_fonts::read::tables::gsub::SubstitutionSubtables;
 use write_fonts::read::tables::loca::Loca as OldLoca;
-use write_fonts::read::types::{GlyphId, NameId, Tag};
+use write_fonts::read::types::{GlyphId, NameId, Tag, Version16Dot16};
 use write_fonts::read::{FontRef, ReadError, TableProvider, TopLevelTable};
 use write_fonts::tables::cmap::Cmap;
 use write_fonts::tables::glyf::{Glyf, GlyfLocaBuilder, Glyph};
 use write_fonts::tables::loca::{Loca, LocaFormat};
 use write_fonts::tables::name::{Name, NameRecord};
+use write_fonts::tables::post::Post;
 use write_fonts::tables::{
     avar::Avar, fvar::Fvar, gdef::Gdef, gpos::Gpos, gsub::Gsub, head::Head, hhea::Hhea, hmtx::Hmtx, hvar::Hvar,
     maxp::Maxp, mvar::Mvar, os2::Os2,
@@ -20,18 +23,31 @@ use write_fonts::tables::{
 use write_fonts::validate::Validate;
 use write_fonts::{FontBuilder, FontWrite};
 
+use crate::bytes::{Budget, Table};
 use crate::sizes::Sizes;
-use crate::{Error, Webfont, kerning, variations};
+use crate::{Error, Webfont, kerning, layout, unpack, variations};
 
 const MAX_NAME: usize = 100;
 /// Licences can be long texts.
 const MAX_TEXT: usize = 5000;
+/// Translations of all texts together. Many can share the same bytes.
+const MAX_TEXTS: usize = 2000;
+/// Real fonts have up to 20 or so.
+const MAX_AXES: usize = 64;
+/// Real fonts have fewer than ten.
+const MAX_CHARACTER_TABLES: usize = 32;
+/// Every character that there is, twice.
+const MAX_CHARACTERS: usize = 2 * 0x110000;
 
 pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Error> {
     let font = FontRef::new(file).map_err(|_| Error::Damaged("table directory"))?;
     let glyf = font.glyf().map_err(damaged("glyf"))?;
     let loca = font.loca(None).map_err(damaged("loca"))?;
     let mut maxp: Maxp = font.maxp().map_err(damaged("maxp"))?.to_owned_table();
+
+    check_loca(&loca, &glyf, usize::from(maxp.num_glyphs)).ok_or(Error::Damaged("loca"))?;
+    let axes = axes(&font)?;
+    check_layout(&font, axes)?;
 
     let characters = characters(&font, keep, u32::from(maxp.num_glyphs))?;
     let kept = kept_glyphs(&font, &loca, &glyf, characters.values().copied(), u32::from(maxp.num_glyphs))?;
@@ -42,8 +58,20 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     head.index_to_loc_format = i16::from(format == LocaFormat::Long);
     without_code(&mut maxp);
     sizes.announce(&mut maxp);
+    if !(16..=16384).contains(&head.units_per_em) {
+        return Err(Error::Damaged("head"));
+    }
     let hhea: Hhea = font.hhea().map_err(damaged("hhea"))?.to_owned_table();
-    let hmtx: Hmtx = font.hmtx().map_err(damaged("hmtx"))?.to_owned_table();
+    let mut hmtx: Hmtx = font.hmtx().map_err(damaged("hmtx"))?.to_owned_table();
+    // Each glyph has a width of its own, or that of the last one with a width.
+    let without_width = maxp.num_glyphs.checked_sub(hhea.number_of_h_metrics).ok_or(Error::Damaged("hhea"))?;
+    hmtx.left_side_bearings.truncate(without_width.into());
+    if hmtx.h_metrics.is_empty()
+        || hmtx.h_metrics.len() != usize::from(hhea.number_of_h_metrics)
+        || hmtx.left_side_bearings.len() != usize::from(without_width)
+    {
+        return Err(Error::Damaged("hmtx"));
+    }
     let os2: Os2 = font.os2().map_err(damaged("OS/2"))?.to_owned_table();
     let cmap = Cmap::from_mappings(characters.iter().map(|(character, glyph)| (*character, *glyph)));
     let texts = texts(&font);
@@ -58,10 +86,19 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     add(&mut new, &names(&texts))?;
     add(&mut new, &new_glyf)?;
     add(&mut new, &new_loca)?;
-    if let Some(post) = font.data_for_tag(Tag::new(b"post")).and_then(|post| post.as_bytes().get(4..32)) {
-        // Version 3 is without the names of the glyphs.
-        new.add_raw(Tag::new(b"post"), [&[0, 3, 0, 0], post].concat());
-    }
+    let post = font.post().unwrap_or_default();
+    add(
+        &mut new,
+        &Post {
+            // Without the names of the glyphs.
+            version: Version16Dot16::VERSION_3_0,
+            italic_angle: post.italic_angle(),
+            underline_position: post.underline_position(),
+            underline_thickness: post.underline_thickness(),
+            is_fixed_pitch: post.is_fixed_pitch(),
+            ..Default::default()
+        },
+    )?;
     // Smooth at every size, as it should be without code for hinting.
     new.add_raw(Tag::new(b"gasp"), vec![0, 1, 0, 1, 0xff, 0xff, 0, 0x0a]);
 
@@ -78,19 +115,89 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
             }
         )*};
     }
-    copy!(gdef: Gdef, gsub: Gsub, fvar: Fvar, avar: Avar, hvar: Hvar, mvar: Mvar);
-    if font.data_for_tag(variations::TAG).is_some() {
-        let gvar = font.gvar().map_err(damaged("gvar"))?;
-        new.add_raw(variations::TAG, variations::rebuild(&gvar, &kept, &movable).ok_or(Error::Damaged("gvar"))?);
+    copy!(gdef: Gdef, gsub: Gsub);
+    // Without axes, nothing can use the other tables.
+    if let Some(axes) = axes {
+        let mut fvar: Fvar = font.fvar().map_err(damaged("fvar"))?.to_owned_table();
+        // Names for menus in design programs.
+        fvar.axis_instance_arrays.instances.clear();
+        add(&mut new, &fvar)?;
+        copy!(hvar: Hvar, mvar: Mvar);
+        if font.data_for_tag(Avar::TAG).is_some() {
+            add(&mut new, &avar(&font, axes)?)?;
+        }
+        if let Some(gvar) = font.data_for_tag(GVAR) {
+            let gvar = variations::rebuild(Table(gvar.as_bytes()), axes, &kept, &movable);
+            new.add_raw(GVAR, gvar.ok_or(Error::Damaged("gvar"))?);
+        }
     }
 
     let woff2 = ttf2woff2::encode(&new.build(), ttf2woff2::BrotliQuality::default());
+    let woff2 = woff2.map_err(|_| Error::Damaged("glyf"))?;
+    // Browsers refuse files that become more than a hundred times larger, and so does our reader.
+    unpack::unpack(&woff2, usize::MAX)?;
     Ok(Webfont {
-        woff2: woff2.map_err(|_| Error::Damaged("glyf"))?,
+        woff2,
         name: family(&texts),
         weights: weights(&font, os2.us_weight_class)?,
         characters: characters.into_keys().collect(),
     })
+}
+
+const GVAR: Tag = Tag::new(b"gvar");
+
+/// If the outlines go back in the file, many glyphs can share the same bytes, and each gets a copy.
+fn check_loca(loca: &OldLoca, glyf: &OldGlyf, count: usize) -> Option<()> {
+    let end = u32::try_from(glyf.offset_data().len()).ok()?;
+    let mut last = 0;
+    let mut offsets = (0..=count).map(|glyph| loca.get_raw(glyph));
+    offsets.all(|offset| offset.is_some_and(|offset| std::mem::replace(&mut last, offset) <= offset)).then_some(())?;
+    (last <= end).then_some(())
+}
+
+/// How many ways there are to change the font, such as its weight. Nothing if it does not change.
+fn axes(font: &FontRef) -> Result<Option<usize>, Error> {
+    if font.data_for_tag(Fvar::TAG).is_none() {
+        return Ok(None);
+    }
+    let axes = font.fvar().and_then(|fvar| fvar.axes()).map_err(damaged("fvar"))?;
+    let is_fine = |axis: &VariationAxisRecord| {
+        axis.min_value() <= axis.default_value() && axis.default_value() <= axis.max_value()
+    };
+    if !(1..=MAX_AXES).contains(&axes.len()) || !axes.iter().all(is_fine) {
+        return Err(Error::Damaged("fvar"));
+    }
+    Ok(Some(axes.len()))
+}
+
+/// Everything that comes before the first copy of these tables.
+fn check_layout(font: &FontRef, axes: Option<usize>) -> Result<(), Error> {
+    let mut budget = Budget::new();
+    let mut check = |name: &'static str, check: &dyn Fn(&mut Budget, Table) -> Option<()>| {
+        let table = font.table_directory().table_records().iter().find(|table| table.tag() == *name);
+        let Some(table) = table.and_then(|table| font.data_for_tag(table.tag())) else { return Ok(()) };
+        check(&mut budget, Table(table.as_bytes())).ok_or(Error::Damaged(name))
+    };
+    check("GSUB", &layout::gsub)?;
+    check("GPOS", &layout::gpos)?;
+    check("GDEF", &|budget, table| layout::gdef(budget, table, axes))?;
+    if let Some(axes) = axes {
+        check("HVAR", &|budget, table| variations::hvar(budget, table, axes))?;
+        check("MVAR", &|budget, table| variations::mvar(budget, table, axes))?;
+    }
+    Ok(())
+}
+
+fn avar(font: &FontRef, axes: usize) -> Result<Avar, Error> {
+    let old = font.avar().map_err(damaged("avar"))?;
+    let mut new: Avar = old.to_owned_table();
+    // Our reader goes on to the end of the table, and takes what stands there for more axes.
+    new.axis_segment_maps.truncate(axes);
+    // Version 2 cannot be written without that mistake.
+    if old.version().major != 1 || usize::from(old.axis_count()) != axes || new.axis_segment_maps.len() != axes {
+        return Err(Error::Damaged("avar"));
+    }
+    Ok(new)
 }
 
 fn damaged(part: &'static str) -> impl Fn(ReadError) -> Error {
@@ -104,7 +211,12 @@ fn add<T: FontWrite + Validate + TopLevelTable>(new: &mut FontBuilder, table: &T
 /// The characters that stay, with their glyphs.
 fn characters(font: &FontRef, keep: Option<&BTreeSet<char>>, count: u32) -> Result<BTreeMap<char, GlyphId>, Error> {
     let cmap = font.cmap().map_err(damaged("cmap"))?;
+    if cmap.encoding_records().len() > MAX_CHARACTER_TABLES {
+        return Err(Error::Damaged("cmap"));
+    }
     let mut all = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut left = MAX_CHARACTERS;
     for record in cmap.encoding_records() {
         // Old fonts have a second table for the Macintosh, where the same numbers mean other characters.
         let is_unicode = match record.platform_id() {
@@ -112,16 +224,32 @@ fn characters(font: &FontRef, keep: Option<&BTreeSet<char>>, count: u32) -> Resu
             PlatformId::Windows => matches!(record.encoding_id(), 1 | 10),
             _ => false,
         };
+        if !is_unicode || !seen.insert(record.subtable_offset()) {
+            continue;
+        }
         let Ok(table) = record.subtable(cmap.offset_data()) else { continue };
         let pairs: Box<dyn Iterator<Item = (u32, GlyphId)>> = match &table {
-            CmapSubtable::Format4(table) if is_unicode => Box::new(table.iter()),
-            CmapSubtable::Format12(table) if is_unicode => Box::new(table.iter()),
+            CmapSubtable::Format4(table) => Box::new(table.iter()),
+            CmapSubtable::Format12(table) => {
+                let mut next = 0;
+                for group in table.groups() {
+                    let (start, end) = (group.start_char_code(), group.end_char_code());
+                    if start < next || end < start || end > u32::from(char::MAX) {
+                        return Err(Error::Damaged("cmap"));
+                    }
+                    next = end + 1;
+                }
+                Box::new(table.iter())
+            }
             _ => continue,
         };
         for (code, glyph) in pairs {
+            left = left.checked_sub(1).ok_or(Error::Damaged("cmap"))?;
             if let Some(character) = char::from_u32(code)
                 && glyph != GlyphId::NOTDEF
                 && glyph.to_u32() < count
+                // Not characters. In tables of 16 bits, they mark the end.
+                && !matches!(character, '\u{fffe}' | '\u{ffff}')
             {
                 all.entry(character).or_insert(glyph);
             }
@@ -147,12 +275,30 @@ fn kept_glyphs(
 ) -> Result<IntSet<GlyphId>, Error> {
     let mut kept: IntSet<GlyphId> = wanted.chain([GlyphId::NOTDEF]).collect();
     if let Ok(gsub) = font.gsub() {
-        gsub.closure_glyphs_with_num_glyphs(&IntSet::all(), &mut kept, count).map_err(damaged("GSUB"))?;
+        // Rules that only call others in some context add nothing, because those others are asked about every glyph
+        // anyway. But they can call each other for hours.
+        let mut lookups = IntSet::empty();
+        for (number, lookup) in (0..).zip(gsub.lookup_list().map_err(damaged("GSUB"))?.lookups().iter()) {
+            match lookup.and_then(|lookup| lookup.subtables()) {
+                Ok(SubstitutionSubtables::Contextual(_) | SubstitutionSubtables::ChainContextual(_)) => {}
+                Ok(_) => _ = lookups.insert(number),
+                Err(ReadError::NullOffset) => {}
+                Err(_) => return Err(Error::Damaged("GSUB")),
+            }
+        }
+        gsub.closure_glyphs_with_num_glyphs(&lookups, &mut kept, count).map_err(damaged("GSUB"))?;
     }
     let mut open: Vec<GlyphId> = kept.iter().collect();
     while let Some(glyph) = open.pop() {
         if let Some(OldGlyph::Composite(whole)) = loca.get_glyf(glyph, glyf).map_err(damaged("glyf"))? {
-            open.extend(whole.components().map(|part| part.glyph).filter(|part| kept.insert(*part)));
+            for part in whole.components().map(|part| part.glyph) {
+                if part.to_u32() >= count {
+                    return Err(Error::Damaged("glyf"));
+                }
+                if kept.insert(part) {
+                    open.push(part);
+                }
+            }
         }
     }
     Ok(kept)
@@ -169,10 +315,16 @@ fn outlines(
 ) -> Result<(Glyf, Loca, LocaFormat, Vec<usize>), Error> {
     let mut new = GlyfLocaBuilder::new();
     let mut movable = Vec::new();
+    // Every point that somebody drew needs at least one byte. Points that repeat the last one do not.
+    let mut points_left = glyf.offset_data().len();
     for glyph in (0..count).map(GlyphId::new) {
         let old = if kept.contains(glyph) { loca.get_glyf(glyph, glyf).map_err(damaged("glyf"))? } else { None };
         movable.push(match &old {
-            Some(_) => sizes.of(glyph).ok_or(Error::Damaged("glyf"))?.movable(),
+            Some(_) => {
+                let size = sizes.of(glyph).ok_or(Error::Damaged("glyf"))?;
+                points_left = points_left.checked_sub(size.own_points()).ok_or(Error::Damaged("glyf"))?;
+                size.movable()
+            }
             None => 0,
         });
         let mut outline: Glyph = old.map_or(Glyph::Empty, |old| old.to_owned_table());
@@ -222,11 +374,22 @@ fn texts(font: &FontRef) -> BTreeMap<u16, String> {
     const COPYRIGHT_TO_TRADEMARK: std::ops::RangeInclusive<u16> = 0..=7;
     let mut texts = BTreeMap::new();
     let Ok(name) = font.name() else { return texts };
+    let axes = font.fvar().and_then(|fvar| fvar.axes()).unwrap_or_default();
+    let axes: BTreeSet<u16> = axes.iter().map(|axis| axis.axis_name_id().to_u16()).collect();
+    let mut left = MAX_TEXTS;
     for record in name.name_record().iter().filter(|record| record.is_unicode()) {
         let id = record.name_id().to_u16();
-        let is_wanted = COPYRIGHT_TO_TRADEMARK.contains(&id) || matches!(id, 8 | 9 | 11..=14 | 16 | 17 | 25);
-        if let (true, Ok(text)) = (is_wanted, record.string(name.string_data())) {
-            let text: String = text.chars().filter(|character| !character.is_control()).take(MAX_TEXT).collect();
+        let is_wanted =
+            COPYRIGHT_TO_TRADEMARK.contains(&id) || matches!(id, 8 | 9 | 11..=14 | 16 | 17 | 25) || axes.contains(&id);
+        if !is_wanted || texts.contains_key(&id) {
+            continue;
+        }
+        if left == 0 {
+            break;
+        }
+        left -= 1;
+        if let Ok(text) = record.string(name.string_data()) {
+            let text: String = text.chars().take(MAX_TEXT).filter(|character| !character.is_control()).collect();
             let text = text.trim();
             if !text.is_empty() {
                 texts.entry(id).or_insert_with(|| text.to_owned());
@@ -244,5 +407,13 @@ fn names(texts: &BTreeMap<u16, String>) -> Name {
 
 fn family(texts: &BTreeMap<u16, String>) -> String {
     let known = [16, 1, 4].iter().find_map(|id| texts.get(id));
-    known.map(|name| name.chars().take(MAX_NAME).collect()).unwrap_or_default()
+    let name: String = known.into_iter().flat_map(|name| name.chars()).filter(|one| !is_invisible(*one)).collect();
+    name.trim().chars().take(MAX_NAME).collect()
+}
+
+/// Characters that hide, or turn around the text that comes after them. The two that join and separate letters in
+/// Persian and in Indian languages are fine.
+fn is_invisible(character: char) -> bool {
+    matches!(character, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+        || matches!(character, '\u{ad}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}')
 }
