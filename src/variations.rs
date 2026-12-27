@@ -210,6 +210,10 @@ fn index_map(budget: &mut Budget, table: Table, changes: &Changes) -> Option<()>
         1 => (6, table.long_size(2)?),
         _ => return None,
     };
+    // Glyphs behind the end of the map have the change of its last entry, so there has to be one.
+    if count == 0 {
+        return None;
+    }
     let format = table.u8(1)?;
     let (size, bits) = (usize::from(format >> 4 & 3) + 1, (format & 0xf) + 1);
     let end = count.checked_mul(size)?.checked_add(header)?;

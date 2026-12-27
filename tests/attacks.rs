@@ -411,7 +411,13 @@ fn numbers_of_changes_that_do_not_exist_are_refused() {
     for fine in [hvar(count, None), hvar(2, Some(1)), mvar(0, 1), mvar(0xffff, 0xffff), gpos(0, 1)] {
         clean(&font(fine), &Options::new()).expect("this change exists");
     }
+    let empty_map = {
+        let map_at = 20 + store(2).len() as u32;
+        let table = [words(&[1, 0]), longs([20, map_at, 0, 0]), store(2), vec![0, 0x17, 0, 0]].concat();
+        vec![(b"HVAR", table)]
+    };
     for (missing, table) in [
+        (empty_map, "HVAR"),
         (hvar(count - 1, None), "HVAR"),
         (hvar(2, Some(2)), "HVAR"),
         (hvar(2, Some(0x100)), "HVAR"),
