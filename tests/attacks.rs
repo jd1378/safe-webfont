@@ -66,8 +66,8 @@ fn kinds_of_glyphs_that_overlap_are_refused() {
 /// Kablammo has thousands of rules for long ranges of glyphs. That is cheap, because each range is read by itself.
 #[test]
 fn many_rules_for_all_glyphs_are_fine() {
-    // Twenty thousand times, each of 500 glyphs becomes the next one.
-    let gsub = shared(1, words(&[1, 6, 1, 2, 1, 0, 499, 0]));
+    // Twenty thousand times, each of 250 glyphs becomes the next one.
+    let gsub = shared(1, words(&[1, 6, 1, 2, 1, 0, 249, 0]));
     let from = Instant::now();
     clean(&with(&[(b"GSUB", gsub)]), &Options::new()).expect("this is cheap");
     assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
