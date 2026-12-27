@@ -154,6 +154,21 @@ fn numbers_of_what_does_not_exist_are_refused() {
     }
 }
 
+/// The place of a glyph in the coverage says where its entry is.
+#[test]
+fn glyphs_without_an_entry_are_refused() {
+    // Glyph 5 becomes 6, and glyph 7 has no entry. And the same for rules that go backwards.
+    let one = |glyphs: u16| words(&[1, 4, 1, 0, 1, 8, 2, 8, 1, 6, 1, glyphs, 5, 7]);
+    let backwards = |glyphs: u16| words(&[1, 4, 8, 0, 1, 8, 1, 12, 0, 0, 1, 6, 1, glyphs, 5, 7]);
+    // Glyph 5 becomes glyphs 6 and 6.
+    let more = |glyphs: u16| words(&[1, 4, 2, 0, 1, 8, 1, 14, 1, 8, 2, 6, 6, 1, glyphs, 5, 7]);
+    for lookup in [&one as &dyn Fn(u16) -> Vec<u8>, &backwards, &more] {
+        clean(&with(&[(b"GSUB", rules(lookup(1)))]), &Options::new()).expect("every glyph has an entry");
+        refuses(&with(&[(b"GSUB", rules(lookup(2)))]), Error::Damaged("GSUB"));
+        refuses(&with(&[(b"GSUB", rules(lookup(0)))]), Error::Damaged("GSUB"));
+    }
+}
+
 /// Thousands of subtables with thousands of tables each: none is large, but each moves all others.
 #[test]
 fn rules_that_take_minutes_to_write_are_refused() {

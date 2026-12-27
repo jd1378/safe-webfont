@@ -199,8 +199,9 @@ fn substitution(budget: &mut Budget, table: Table, kind: u16) -> Option<()> {
             one(budget, table, 2, coverage)
         }
         (1, 2) => {
-            budget.read(table, 6 + 2 * table.size(4)?)?;
-            one(budget, table, 2, coverage)
+            let count = table.size(4)?;
+            budget.read(table, 6 + 2 * count)?;
+            covers(budget, table, 2, count)
         }
         (2 | 3, 1) => at_base(budget, table, words),
         (4, 1) => at_base(budget, table, |budget, set| offsets(budget, set, ligature)),
@@ -211,7 +212,7 @@ fn substitution(budget: &mut Budget, table: Table, kind: u16) -> Option<()> {
             let after = table.size(6 + 2 * before)?;
             let new = table.size(8 + 2 * (before + after))?;
             budget.read(table, 10 + 2 * (before + after + new))?;
-            one(budget, table, 2, coverage)?;
+            covers(budget, table, 2, new)?;
             each(budget, table, 6, before, coverage)?;
             each(budget, table, 8 + 2 * before, after, coverage)
         }
@@ -496,11 +497,12 @@ fn coverage(budget: &mut Budget, table: Table) -> Option<()> {
     count_covered(budget, table).map(|_| ())
 }
 
-/// Checks the coverage whose offset is at this place. It has to have a glyph for each of these.
+/// Checks the coverage whose offset is at this place. It has to have as many glyphs as there are entries for them:
+/// readers look up an entry by the place of its glyph.
 fn covers(budget: &mut Budget, table: Table, at: usize, count: usize) -> Option<()> {
     match table.size(at)? {
         0 => (count == 0).then_some(()),
-        offset => (count_covered(budget, table.from(offset)?)? >= count).then_some(()),
+        offset => (count_covered(budget, table.from(offset)?)? == count).then_some(()),
     }
 }
 
