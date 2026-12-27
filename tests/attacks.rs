@@ -192,6 +192,24 @@ fn glyphs_that_share_bytes_are_refused() {
     refuses(&with(&[(b"head", head), (b"loca", loca)]), Error::Damaged("loca"));
 }
 
+/// Handjet draws letters with up to 90 dots, and each dot can become a star with many points.
+#[test]
+fn glyphs_with_many_dots_are_fine() {
+    const POINTS: u8 = 192;
+    // One contour. Each point is one step to the right of the last, and one step above.
+    let dot = [words(&[1, 0, 0, POINTS.into(), POINTS.into(), u16::from(POINTS) - 1, 0]), vec![0x37; POINTS.into()]];
+    let dot = [dot.concat(), vec![1; 2 * usize::from(POINTS)]].concat();
+    let part = |flags| words(&[flags, 0, 0]);
+    let letter = [words(&[0xffff, 0, 0, 200, 200]), part(0x22).repeat(89), part(2)].concat();
+    let count = u32::from(FontRef::new(BLAKA).unwrap().maxp().unwrap().num_glyphs());
+    let ends = [0, dot.len() as u32, (dot.len() + letter.len()) as u32];
+    let loca = longs((0..=count).map(|glyph| ends[glyph.min(2) as usize]));
+    let mut head = FontRef::new(BLAKA).unwrap().table_data(Tag::new(b"head")).unwrap().as_bytes().to_vec();
+    head[51] = 1;
+    let font = with(&[(b"head", head), (b"loca", loca), (b"glyf", [dot, letter].concat())]);
+    clean(&font, &Options::new()).expect("a computer draws this at once");
+}
+
 /// Six levels, each with sixty times the one below, and at the end nothing to draw.
 #[test]
 fn glyphs_with_billions_of_empty_parts_are_refused() {

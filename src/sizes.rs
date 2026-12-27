@@ -7,9 +7,10 @@ use write_fonts::read::tables::loca::Loca;
 use write_fonts::read::types::GlyphId;
 use write_fonts::tables::maxp::Maxp;
 
-/// More than rich calligraphy needs, also for a glyph with all its parts.
-const MAX_POINTS: usize = 5000;
-const MAX_PARTS: usize = 60;
+/// More than rich calligraphy needs, also for a glyph with all its parts. Handjet draws each dot of a letter as a part,
+/// and needs 90 of them with 17280 points.
+const MAX_POINTS: usize = 20_000;
+const MAX_PARTS: usize = 100;
 /// All parts of parts together. Each has to be drawn, also if it is empty.
 const MAX_ALL_PARTS: usize = 1000;
 /// Parts that have parts themselves. Fonts have one or two levels.
