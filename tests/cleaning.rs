@@ -9,6 +9,7 @@ use safe_webfont::{Error, Options, Webfont, clean};
 use write_fonts::FontBuilder;
 use write_fonts::read::tables::cmap::CmapSubtable;
 use write_fonts::read::tables::glyf::{CurvePoint, Glyph};
+use write_fonts::read::tables::head::Flags;
 use write_fonts::read::types::{GlyphId, Tag};
 use write_fonts::read::{FontRef, TableProvider};
 
@@ -111,6 +112,8 @@ fn only_what_browsers_need_stays() {
             assert!(known.contains(table.tag().to_string().as_str()), "{name} still has {}", table.tag());
         }
         assert_eq!(new.maxp().unwrap().max_size_of_instructions(), Some(0));
+        // The specification of WOFF2 asks for this sign that the font is not the original.
+        assert!(new.head().unwrap().flags().contains(Flags::LOSSLESS_TRANSFORMED_FONT_DATA), "{name}");
         let (loca, glyf) = (new.loca(None).unwrap(), new.glyf().unwrap());
         for glyph in 0..new.maxp().unwrap().num_glyphs() {
             let code = match loca.get_glyf(glyph.into(), &glyf).unwrap() {

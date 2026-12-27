@@ -7,6 +7,7 @@ use write_fonts::read::collections::IntSet;
 use write_fonts::read::tables::cmap::{CmapSubtable, PlatformId};
 use write_fonts::read::tables::fvar::VariationAxisRecord;
 use write_fonts::read::tables::glyf::{Glyf as OldGlyf, Glyph as OldGlyph};
+use write_fonts::read::tables::head::Flags;
 use write_fonts::read::tables::layout::{FeatureList, ScriptList};
 use write_fonts::read::tables::loca::Loca as OldLoca;
 use write_fonts::read::types::{GlyphId, NameId, Tag, Version16Dot16};
@@ -75,6 +76,8 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     let (new_glyf, new_loca, format, movable) = outlines(&loca, &glyf, &kept, u32::from(maxp.num_glyphs), &mut sizes)?;
 
     let mut head: Head = font.head().map_err(damaged("head"))?.to_owned_table();
+    // WOFF2 asks for this: the tables are no longer those that somebody may have signed.
+    head.flags |= Flags::LOSSLESS_TRANSFORMED_FONT_DATA;
     head.index_to_loc_format = i16::from(format == LocaFormat::Long);
     without_code(&mut maxp);
     sizes.announce(&mut maxp);
