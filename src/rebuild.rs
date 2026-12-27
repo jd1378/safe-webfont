@@ -212,9 +212,9 @@ fn check_layout(font: &FontRef, axes: Option<usize>) -> Result<(), Error> {
         let Some(table) = table.and_then(|table| font.data_for_tag(table.tag())) else { return Ok(()) };
         check(&mut budget, Table(table.as_bytes())).ok_or(Error::Damaged(name))
     };
-    check("GSUB", &layout::gsub)?;
-    check("GPOS", &layout::gpos)?;
     check("GDEF", &|budget, table| layout::gdef(budget, table, axes))?;
+    check("GSUB", &|budget, table| layout::gsub(budget, table, axes))?;
+    check("GPOS", &|budget, table| layout::gpos(budget, table, axes))?;
     if let Some(axes) = axes {
         check("HVAR", &|budget, table| variations::hvar(budget, table, axes))?;
         check("MVAR", &|budget, table| variations::mvar(budget, table, axes))?;

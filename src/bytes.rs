@@ -28,6 +28,11 @@ impl<'a> Table<'a> {
         usize::try_from(self.u32(at)?).ok()
     }
 
+    /// Checks that all these numbers from here on name something that exists.
+    pub fn all_below(self, at: usize, count: usize, limit: usize) -> Option<()> {
+        (0..count).all(|number| self.size(at + 2 * number).is_some_and(|number| number < limit)).then_some(())
+    }
+
     pub fn from(self, at: usize) -> Option<Self> {
         self.0.get(at..).map(Table)
     }
@@ -42,6 +47,15 @@ pub struct Budget {
     tables: HashSet<(usize, usize)>,
     groups: usize,
     packing: usize,
+    pub counts: Counts,
+}
+
+/// How many there are of what other tables name by number.
+#[derive(Default)]
+pub struct Counts {
+    pub lookups: usize,
+    pub features: usize,
+    pub mark_sets: usize,
 }
 
 /// Every table needs some memory of its own.
@@ -52,7 +66,14 @@ const MAX_PACKING: usize = 80 << 20;
 impl Budget {
     /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and two thirds of the glyphs.
     pub fn new() -> Self {
-        Self { bytes: 8 << 20, glyphs: 16 << 20, tables: HashSet::new(), groups: 0, packing: MAX_PACKING }
+        Self {
+            bytes: 8 << 20,
+            glyphs: 16 << 20,
+            tables: HashSet::new(),
+            groups: 0,
+            packing: MAX_PACKING,
+            counts: Counts::default(),
+        }
     }
 
     /// The table has this many bytes, and they are paid for.

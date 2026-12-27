@@ -24,14 +24,15 @@ fn one(budget: &mut Budget, table: Table, at: usize, check: Check) -> Option<()>
     }
 }
 
-pub fn gsub(budget: &mut Budget, table: Table) -> Option<()> {
-    header(budget, table, 7, substitution)
+pub fn gsub(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()> {
+    header(budget, table, axes, 7, substitution)
 }
 
-pub fn gpos(budget: &mut Budget, table: Table) -> Option<()> {
-    header(budget, table, 9, position)
+pub fn gpos(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()> {
+    header(budget, table, axes, 9, position)
 }
 
+/// `GSUB` and `GPOS` name the sets of marks, so this one is checked first.
 pub fn gdef(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()> {
     let minor = table.u16(2)?;
     if table.u16(0)? != 1 || !matches!(minor, 0 | 2 | 3) {
@@ -54,7 +55,7 @@ pub fn gdef(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()
 
 type Rules = fn(&mut Budget, Table, u16) -> Option<()>;
 
-fn header(budget: &mut Budget, table: Table, extension: u16, rules: Rules) -> Option<()> {
+fn header(budget: &mut Budget, table: Table, axes: Option<usize>, extension: u16, rules: Rules) -> Option<()> {
     let has_variations = match table.u32(0)? {
         0x10000 => false,
         0x10001 => true,
@@ -62,6 +63,11 @@ fn header(budget: &mut Budget, table: Table, extension: u16, rules: Rules) -> Op
     };
     budget.start_packing();
     budget.read(table, if has_variations { 14 } else { 10 })?;
+    let length = |at| match table.size(at)? {
+        0 => Some(0),
+        offset => table.from(offset)?.size(0),
+    };
+    (budget.counts.features, budget.counts.lookups) = (length(6)?, length(8)?);
     one(budget, table, 4, |budget, list| tagged(budget, list, script))?;
     one(budget, table, 6, |budget, list| tagged(budget, list, feature))?;
     if table.size(8)? != 0 {
@@ -76,7 +82,7 @@ fn header(budget: &mut Budget, table: Table, extension: u16, rules: Rules) -> Op
         }
     }
     if has_variations && table.u32(10)? != 0 {
-        feature_variations(budget, table.from(table.long_size(10)?)?)?;
+        feature_variations(budget, table.from(table.long_size(10)?)?, axes)?;
     }
     budget.can_be_packed()
 }
@@ -96,11 +102,19 @@ fn script(budget: &mut Budget, table: Table) -> Option<()> {
 }
 
 fn language(budget: &mut Budget, table: Table) -> Option<()> {
-    budget.read(table, 6 + 2 * table.size(4)?)
+    const NONE: u16 = 0xffff;
+    let count = table.size(4)?;
+    budget.read(table, 6 + 2 * count)?;
+    if table.u16(2)? != NONE {
+        table.all_below(2, 1, budget.counts.features)?;
+    }
+    table.all_below(6, count, budget.counts.features)
 }
 
 fn feature(budget: &mut Budget, table: Table) -> Option<()> {
-    budget.read(table, 4 + 2 * table.size(2)?)?;
+    let count = table.size(2)?;
+    budget.read(table, 4 + 2 * count)?;
+    table.all_below(4, count, budget.counts.lookups)?;
     // Old tools wrote wrong offsets for these parameters, so they can lead anywhere. Only one kind has a list.
     let parameters = table.size(0)?;
     let list = if parameters == 0 { None } else { table.from(parameters) };
@@ -108,7 +122,7 @@ fn feature(budget: &mut Budget, table: Table) -> Option<()> {
 }
 
 /// For letters that change their form when the font gets bolder.
-fn feature_variations(budget: &mut Budget, table: Table) -> Option<()> {
+fn feature_variations(budget: &mut Budget, table: Table, axes: Option<usize>) -> Option<()> {
     if table.u32(0)? != 0x10000 {
         return None;
     }
@@ -128,6 +142,9 @@ fn feature_variations(budget: &mut Budget, table: Table) -> Option<()> {
                     return None;
                 }
                 budget.read(condition, 8)?;
+                if let Some(axes) = axes {
+                    condition.all_below(2, 1, axes)?;
+                }
             }
         }
         if table.u32(record + 4)? != 0 {
@@ -137,6 +154,7 @@ fn feature_variations(budget: &mut Budget, table: Table) -> Option<()> {
             budget.count_group();
             for number in 0..count {
                 budget.count_group();
+                features.all_below(6 + 6 * number, 1, budget.counts.features)?;
                 feature(budget, features.from(features.long_size(6 + 6 * number + 2)?)?)?;
             }
         }
@@ -147,7 +165,10 @@ fn feature_variations(budget: &mut Budget, table: Table) -> Option<()> {
 fn lookup(budget: &mut Budget, table: Table, extension: u16, rules: Rules) -> Option<()> {
     const HAS_MARK_SET: u16 = 0x10;
     let (kind, flags, count) = (table.u16(0)?, table.u16(2)?, table.size(4)?);
-    budget.read(table, 6 + 2 * count + if flags & HAS_MARK_SET != 0 { 2 } else { 0 })?;
+    budget.read(table, 6 + 2 * count)?;
+    if flags & HAS_MARK_SET != 0 {
+        table.all_below(6 + 2 * count, 1, budget.counts.mark_sets)?;
+    }
     let mut inner = None;
     for number in 0..count {
         let offset = table.size(6 + 2 * number)?;
@@ -361,7 +382,7 @@ fn context(budget: &mut Budget, table: Table, format: u16) -> Option<()> {
         }
         3 => {
             let (glyphs, lookups) = (table.size(2)?, table.size(4)?);
-            budget.read(table, 6 + 2 * glyphs + 4 * lookups)?;
+            called(budget, table, 6 + 2 * glyphs, lookups, glyphs)?;
             each(budget, table, 6, glyphs, coverage)
         }
         _ => None,
@@ -369,7 +390,17 @@ fn context(budget: &mut Budget, table: Table, format: u16) -> Option<()> {
 }
 
 fn rule(budget: &mut Budget, table: Table) -> Option<()> {
-    budget.read(table, 4 + 2 * table.size(0)?.checked_sub(1)? + 4 * table.size(2)?)
+    let glyphs = table.size(0)?;
+    called(budget, table, 4 + 2 * glyphs.checked_sub(1)?, table.size(2)?, glyphs)
+}
+
+/// Reads a rule to its end, where it says which of its glyphs which other lookup changes.
+fn called(budget: &mut Budget, rule: Table, at: usize, count: usize, glyphs: usize) -> Option<()> {
+    budget.read(rule, at + 4 * count)?;
+    (0..count).map(|number| at + 4 * number).try_for_each(|call| {
+        rule.all_below(call, 1, glyphs)?;
+        rule.all_below(call + 2, 1, budget.counts.lookups)
+    })
 }
 
 /// The same, and also for what stands before and after.
@@ -390,7 +421,8 @@ fn chain(budget: &mut Budget, table: Table, format: u16) -> Option<()> {
                 each(budget, table, at + 2, count, coverage)?;
                 at += 2 + 2 * count;
             }
-            budget.read(table, at + 2 + 4 * table.size(at)?)
+            let glyphs = table.size(4 + 2 * table.size(2)?)?;
+            called(budget, table, at + 2, table.size(at)?, glyphs)
         }
         _ => None,
     }
@@ -398,9 +430,10 @@ fn chain(budget: &mut Budget, table: Table, format: u16) -> Option<()> {
 
 fn chain_rule(budget: &mut Budget, table: Table) -> Option<()> {
     let before = 2 + 2 * table.size(0)?;
-    let glyphs = before + 2 + 2 * table.size(before)?.checked_sub(1)?;
+    let count = table.size(before)?;
+    let glyphs = before + 2 + 2 * count.checked_sub(1)?;
     let after = glyphs + 2 + 2 * table.size(glyphs)?;
-    budget.read(table, after + 2 + 4 * table.size(after)?)
+    called(budget, table, after + 2, table.size(after)?, count)
 }
 
 /// A number, and as many offsets.
@@ -426,6 +459,7 @@ fn glyph_list(budget: &mut Budget, table: Table, check: Check) -> Option<()> {
 fn mark_sets(budget: &mut Budget, table: Table) -> Option<()> {
     let count = table.size(2)?;
     budget.read(table, 4 + 4 * count)?;
+    budget.counts.mark_sets = count;
     (0..count).try_for_each(|number| match table.long_size(4 + 4 * number)? {
         0 => Some(()),
         offset => {

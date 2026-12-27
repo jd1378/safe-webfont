@@ -108,6 +108,52 @@ fn versions_that_are_not_checked_are_refused() {
     }
 }
 
+/// One of everything, and each names the others by these numbers.
+struct Numbers {
+    feature: u16,
+    required_feature: u16,
+    lookup: u16,
+    mark_set: u16,
+    called_glyph: u16,
+    called_lookup: u16,
+}
+
+impl Numbers {
+    const FINE: Self =
+        Self { feature: 0, required_feature: 0xffff, lookup: 0, mark_set: 0, called_glyph: 0, called_lookup: 0 };
+
+    /// `kind` is that of a rule for glyphs that stand beside each other.
+    fn font(&self, tag: &[u8; 4], kind: u16) -> Vec<u8> {
+        let scripts = [words(&[1]), b"DFLT".to_vec(), words(&[8, 4, 0, 0, self.required_feature, 1, self.feature])];
+        let features = [words(&[1]), b"test".to_vec(), words(&[8, 0, 1, self.lookup])];
+        let lookups = words(&[1, 4, kind, 0x10, 1, 10, self.mark_set]);
+        let rule = words(&[3, 1, 1, 12, self.called_glyph, self.called_lookup, 1, 1, 5]);
+        let table = [words(&[1, 0, 10, 30, 44]), scripts.concat(), features.concat(), lookups, rule].concat();
+        // One set of marks.
+        let gdef = [words(&[1, 2, 0, 0, 0, 0, 14, 1, 1]), longs([8]), words(&[1, 1, 5])].concat();
+        let none = rules(words(&[0]));
+        with(&[(b"GSUB", none.clone()), (b"GPOS", none), (tag, table), (b"GDEF", gdef)])
+    }
+}
+
+#[test]
+fn numbers_of_what_does_not_exist_are_refused() {
+    for (tag, name, kind) in [(b"GSUB", "GSUB", 5), (b"GPOS", "GPOS", 7)] {
+        clean(&Numbers::FINE.font(tag, kind), &Options::new()).expect("all of these exist");
+        clean(&Numbers { required_feature: 0, ..Numbers::FINE }.font(tag, kind), &Options::new()).expect("this too");
+        for numbers in [
+            Numbers { feature: 1, ..Numbers::FINE },
+            Numbers { required_feature: 1, ..Numbers::FINE },
+            Numbers { lookup: 1, ..Numbers::FINE },
+            Numbers { mark_set: 1, ..Numbers::FINE },
+            Numbers { called_glyph: 1, ..Numbers::FINE },
+            Numbers { called_lookup: 1, ..Numbers::FINE },
+        ] {
+            refuses(&numbers.font(tag, kind), Error::Damaged(name));
+        }
+    }
+}
+
 /// Thousands of subtables with thousands of tables each: none is large, but each moves all others.
 #[test]
 fn rules_that_take_minutes_to_write_are_refused() {
