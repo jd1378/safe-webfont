@@ -562,3 +562,32 @@ fn attack(name: &str, file: &[u8], seconds: u64) {
     }
     println!("{name}, {} bytes: {tries} damaged, {fine} of them still usable", file.len());
 }
+
+/// The library that follows the rules skips some of them, and stops after some steps.
+#[test]
+fn forms_that_come_from_other_forms_stay() {
+    let words = |numbers: &[u16]| numbers.iter().flat_map(|number| number.to_be_bytes()).collect::<Vec<u8>>();
+    let old = FontRef::new(BLAKA).unwrap();
+    let glyph = |character: char| old.cmap().unwrap().map_codepoint(character).unwrap().to_u32() as u16;
+    let keeps = |lookups: Vec<u8>, characters: &str, mut glyphs: std::ops::RangeInclusive<u16>| {
+        let mut font = write_fonts::FontBuilder::new();
+        font.add_raw(Tag::new(b"GSUB"), [words(&[1, 0, 10, 12, 14, 0, 0]), lookups].concat());
+        font.copy_missing_tables(old.clone());
+        let (_, new) = cleaned(&font.build(), &Options::new().keep(characters.chars()));
+        let new = FontRef::new(&new).unwrap();
+        assert!(glyphs.all(|glyph| outline(&new, glyph.into()) == outline(&old, glyph.into())), "{characters}");
+    };
+
+    // Each of two neighbours becomes the next glyph.
+    let first = glyph('b');
+    assert_eq!(glyph('c'), first + 1);
+    keeps([words(&[1, 4, 1, 0, 1, 8]), words(&[1, 6, 1, 2, 1, first, first + 1, 0])].concat(), "bc", first..=first + 2);
+
+    // Forty rules, each for what the next one in the list makes.
+    const STEPS: u16 = 40;
+    let first = glyph('d');
+    let offsets: Vec<u16> = (0..STEPS).map(|step| 2 + 2 * STEPS + 20 * step).collect();
+    let rule = |step: u16| words(&[1, 0, 1, 8, 1, 6, 1, 1, 1, first + step]);
+    let rules = [words(&[STEPS]), words(&offsets), (0..STEPS).rev().flat_map(rule).collect()].concat();
+    keeps(rules, "d", first..=first + STEPS);
+}

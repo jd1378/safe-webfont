@@ -259,7 +259,12 @@ fn position(budget: &mut Budget, table: Table, kind: u16) -> Option<()> {
             let (values, count) = (Values::new(table.u16(4)?)?, table.size(6)?);
             budget.read(table, 8 + values.size * count)?;
             budget.spend(TABLE_OF_VALUES * count)?;
-            covers(budget, table, 2, count)?;
+            // Noto Sans JP has rules without any entry. They change nothing.
+            if count == 0 {
+                one(budget, table, 2, coverage)?
+            } else {
+                covers(budget, table, 2, count)?
+            }
             (0..count).try_for_each(|number| values.check(budget, table, 8 + values.size * number))
         }
         (2, 1) => pairs_of_glyphs(budget, table),
@@ -533,8 +538,20 @@ fn device(budget: &mut Budget, table: Table) -> Option<()> {
     }
 }
 
+/// Glyphs without entries, so it does no harm if one is there twice, as in many fonts: at the end of a range and at the
+/// start of the next, or next to itself.
 fn coverage(budget: &mut Budget, table: Table) -> Option<()> {
-    count_covered(budget, table, |_, _| true).map(|_| ())
+    let count = table.size(2)?;
+    match table.u16(0)? {
+        1 => {
+            budget.read(table, 4 + 2 * count)?;
+            budget.spend_glyphs(count)?;
+            table.all_below(4, count, budget.counts.glyphs)?;
+            (0..count).filter_map(|number| table.size(4 + 2 * number)).is_sorted().then_some(())
+        }
+        2 => ranges(budget, table, 0, |_, _, _| true),
+        _ => None,
+    }
 }
 
 /// Checks the coverage whose offset is at this place. It has to have as many glyphs as there are entries for them:
@@ -560,7 +577,7 @@ fn count_covered(budget: &mut Budget, table: Table, fits: impl Fn(usize, usize) 
         }
         2 => {
             let mut covered = 0;
-            ranges(budget, table, |start, end, first| {
+            ranges(budget, table, 1, |start, end, first| {
                 let fits = first == covered && fits(start, end);
                 covered += end - start + 1;
                 fits
@@ -580,13 +597,19 @@ fn classes(budget: &mut Budget, table: Table) -> Option<()> {
             budget.spend_glyphs(count)?;
             (count == 0 || start + count <= budget.counts.glyphs).then_some(())
         }
-        2 => ranges(budget, table, |_, _, _| true),
+        2 => ranges(budget, table, 1, |_, _, _| true),
         _ => None,
     }
 }
 
-/// Ranges of glyphs, each with a number. If they overlap, a few bytes stand for billions of glyphs.
-fn ranges(budget: &mut Budget, table: Table, mut fits: impl FnMut(usize, usize, usize) -> bool) -> Option<()> {
+/// Ranges of glyphs, each with a number. The next one starts at least this far from the end of the last. If they overlap,
+/// a few bytes stand for billions of glyphs.
+fn ranges(
+    budget: &mut Budget,
+    table: Table,
+    distance: usize,
+    mut fits: impl FnMut(usize, usize, usize) -> bool,
+) -> Option<()> {
     let count = table.size(2)?;
     budget.read(table, 4 + 6 * count)?;
     let mut next = 0;
@@ -596,7 +619,7 @@ fn ranges(budget: &mut Budget, table: Table, mut fits: impl FnMut(usize, usize, 
             return None;
         }
         budget.spend_glyphs(end - start + 1)?;
-        next = end + 1;
+        next = end + distance;
     }
     Some(())
 }

@@ -66,13 +66,10 @@ fn kinds_of_glyphs_that_overlap_are_refused() {
 /// Kablammo has thousands of rules for long ranges of glyphs. That is cheap, because each range is read by itself.
 #[test]
 fn many_rules_for_all_glyphs_are_fine() {
-    const RULES: u16 = 100;
-    // Each glyph becomes one a few numbers later.
-    let rule = |number: u16| words(&[1, 0, 1, 8, 1, 6, number + 1, 2, 1, 0, 0xffff, 0]);
-    let offsets = (0..RULES).map(|number| 2 + 2 * RULES + 24 * number).collect::<Vec<_>>();
-    let lookups = [words(&[RULES]), words(&offsets), (0..RULES).flat_map(rule).collect()].concat();
+    // Twenty thousand times, each of 500 glyphs becomes the next one.
+    let gsub = shared(1, words(&[1, 6, 1, 2, 1, 0, 499, 0]));
     let from = Instant::now();
-    clean(&with(&[(b"GSUB", rules(lookups))]), &Options::new()).expect("this is cheap");
+    clean(&with(&[(b"GSUB", gsub)]), &Options::new()).expect("this is cheap");
     assert!(from.elapsed() < Duration::from_secs(10), "{:?}", from.elapsed());
 }
 
@@ -245,6 +242,8 @@ fn rules_that_share_most_of_their_tables_are_fine() {
     let lists = (0..LISTS).flat_map(|glyph| words(&[1, 1, glyph + 1])).collect();
     let font = with(&[(b"GSUB", rules([lookup, (0..RULES).flat_map(rule).collect(), lists].concat()))]);
     clean(&font, &Options::new()).expect("there are few tables to write");
+}
+
 /// If a table of marks is too large, `write-fonts` makes one for each kind of mark, and each gets all the letters.
 #[test]
 fn marks_that_multiply_a_list_of_letters_are_refused() {
@@ -629,4 +628,37 @@ fn kinds_of_marks_without_marks_leave_no_gap() {
         anchors.collect::<Vec<_>>()
     });
     assert_eq!(rows.collect::<Vec<_>>(), [[10, 12], [13, 15]]);
+}
+
+/// Many real fonts name a glyph twice in a list that only says which glyphs a rule is for.
+#[test]
+fn glyphs_that_are_twice_in_a_list_are_fine() {
+    let context = |list: &[u16]| {
+        let table = [words(&[3, 0, 1, 12, 0, 0]), words(list)].concat();
+        with(&[(b"GSUB", rules([words(&[1, 4, 6, 0, 1, 8]), table].concat()))])
+    };
+    let takes = |list: &[u16]| clean(&context(list), &Options::new()).map(|_| ());
+    assert_eq!(takes(&[1, 3, 5, 6, 6]), Ok(()));
+    assert_eq!(takes(&[2, 2, 5, 7, 0, 7, 9, 3]), Ok(()));
+    assert_eq!(takes(&[1, 2, 6, 5]), Err(Error::Damaged("GSUB")));
+    assert_eq!(takes(&[2, 2, 5, 7, 0, 6, 9, 3]), Err(Error::Damaged("GSUB")));
+
+    // Here the place in the list says what the glyph becomes.
+    let single = |list: &[u16], new: &[u16]| {
+        let table = [words(&[2, 6 + 2 * new.len() as u16, new.len() as u16]), words(new), words(list)].concat();
+        with(&[(b"GSUB", rules([words(&[1, 4, 1, 0, 1, 8]), table].concat()))])
+    };
+    clean(&single(&[1, 2, 5, 6], &[7, 8]), &Options::new()).expect("this is right");
+    refuses(&single(&[1, 2, 6, 6], &[7, 8]), Error::Damaged("GSUB"));
+}
+
+/// Noto Sans JP has such rules.
+#[test]
+fn distances_without_entries_are_fine() {
+    let single = |format: u16, count: u16| {
+        let table = words(&[2, 8, format, count, 1, 2, 5, 6]);
+        with(&[(b"GPOS", rules([words(&[1, 4, 1, 0, 1, 8]), table].concat()))])
+    };
+    clean(&single(0, 0), &Options::new()).expect("this changes nothing");
+    refuses(&single(0, 1), Error::Damaged("GPOS"));
 }

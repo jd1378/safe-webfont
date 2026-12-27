@@ -73,11 +73,12 @@ pub struct Counts {
 
 /// Every table needs some memory of its own.
 const TABLE: usize = 16;
-/// For all large tables together. Nastaliq fonts need up to 67 million. A hostile one takes about ten seconds.
-const MAX_PACKING: usize = 80 << 20;
+/// For all large tables together. Of 1478 fonts, the hungriest is Baloo Bhai 2 with 217 million. That takes a second, but
+/// a hostile font takes up to ten.
+const MAX_PACKING: usize = 224 << 20;
 
 impl Budget {
-    /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and two thirds of the glyphs.
+    /// Each of 1478 fonts for all kinds of scripts fits.
     pub fn new(glyphs: usize) -> Self {
         Self {
             bytes: 8 << 20,

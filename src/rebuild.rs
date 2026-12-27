@@ -459,7 +459,8 @@ fn names(texts: &BTreeMap<u16, String>) -> Name {
 fn family(texts: &BTreeMap<u16, String>) -> String {
     let known = [16, 1, 4].iter().find_map(|id| texts.get(id));
     let name: String = known.into_iter().flat_map(|name| name.chars()).filter(|one| !is_invisible(*one)).collect();
-    name.trim().chars().take(MAX_NAME).collect()
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ").chars().take(MAX_NAME).collect()
 }
 
 /// Characters that hide, or turn around the text that comes after them. The two that join and separate letters in

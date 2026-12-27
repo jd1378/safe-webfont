@@ -30,8 +30,8 @@ const SHORT_NAMES: [(&[u8; 4], u8); 17] = [
 const NO_SHORT_NAME: u8 = 63;
 /// The format can also take outlines apart to make them smaller. We leave them as they are.
 const OUTLINES_AS_THEY_ARE: u8 = 3 << 6;
-/// The best compression takes up to three seconds for each megabyte, and a hostile font can have many. All of 325 fonts
-/// are smaller than this.
+/// The best compression takes up to three seconds for each megabyte, and a hostile font can have many. Few fonts
+/// are larger than this, most of them for East Asia.
 const MAX_FOR_BEST: usize = 4 << 20;
 
 pub fn pack(font: &FontRef) -> io::Result<Vec<u8>> {
