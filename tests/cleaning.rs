@@ -180,6 +180,21 @@ fn tables_without_rules_are_fine() {
     assert_eq!(places(&font, "To"), places(&new, "To"));
 }
 
+#[test]
+fn letters_without_pairs_do_no_harm() {
+    let font = FontRef::new(BLAKA).unwrap();
+    let glyph = |letter: char| font.cmap().unwrap().map_codepoint(letter).unwrap().to_u32() as u16;
+    assert!(glyph('A') < glyph('T'));
+    // No pair for "A", and "To" moves together.
+    let sets = [words(&[0]), words(&[1, glyph('o'), 0xff9c])].concat();
+    let coverage = words(&[1, 2, glyph('A'), glyph('T')]);
+    let pairs = [words(&[1, 14, 4, 0, 2, 22, 24]), coverage, sets].concat();
+    let font = with(&[(b"GPOS", rules(b"kern", &[[words(&[2, 0, 1, 8]), pairs].concat()]))]);
+    let (_, new) = cleaned(&font, &Options::new());
+    assert_ne!(places(&font, "To"), places(BLAKA, "To"), "otherwise this test shows nothing");
+    assert_eq!(places(&font, "To Ao"), places(&new, "To Ao"));
+}
+
 /// "A" becomes glyph 2, and after a "z" that one glyph 3, and so on. Fonts that count or grow work like this.
 #[test]
 fn letters_that_change_many_times_stay() {

@@ -2,12 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use write_fonts::NullableOffsetMarker;
+use write_fonts::read::types::GlyphId16;
 use write_fonts::tables::gpos::{
-    AnchorTable, ExtensionSubtable, Gpos, MarkArray, MarkBasePos, MarkLigPos, MarkMarkPos, PairPos, PairPosFormat2,
-    PositionLookup,
+    AnchorTable, ExtensionSubtable, Gpos, MarkArray, MarkBasePos, MarkLigPos, MarkMarkPos, PairPos, PairPosFormat1,
+    PairPosFormat2, PairSet, PositionLookup,
 };
-use write_fonts::tables::layout::ClassDef;
+use write_fonts::tables::layout::{ClassDef, CoverageTable};
+use write_fonts::{NullableOffsetMarker, OffsetMarker};
 
 /// Real fonts have rows for kinds of letters that no letter belongs to. `write-fonts` counts the kinds, and refuses such
 /// fonts. For kinds of marks, it would write rows of a wrong length. Returns nothing if a letter belongs to a kind without
@@ -38,12 +39,29 @@ pub fn drop_unused_kinds(gpos: &mut Gpos) -> Option<()> {
 }
 
 fn drop_in(pairs: &mut PairPos) -> Option<()> {
-    let PairPos::Format2(PairPosFormat2 { class_def1, class_def2, class1_records: rows, .. }) = pairs else {
-        return Some(());
-    };
-    let (first, second) = (number_again(class_def1), number_again(class_def2));
-    keep_only(rows, &first)?;
-    rows.iter_mut().try_for_each(|row| keep_only(&mut row.class2_records, &second))
+    match pairs {
+        PairPos::Format1(table) => {
+            drop_empty_sets(table);
+            Some(())
+        }
+        PairPos::Format2(PairPosFormat2 { class_def1, class_def2, class1_records: rows, .. }) => {
+            let (first, second) = (number_again(class_def1), number_again(class_def2));
+            keep_only(rows, &first)?;
+            rows.iter_mut().try_for_each(|row| keep_only(&mut row.class2_records, &second))
+        }
+        _ => None,
+    }
+}
+
+/// `write-fonts` looks at the first pair of the first letter to see which numbers all pairs have. A letter without pairs
+/// changes nothing.
+fn drop_empty_sets(table: &mut PairPosFormat1) {
+    let mut sets = std::mem::take(&mut table.pair_sets);
+    let has_pairs = |set: &OffsetMarker<PairSet>| !set.pair_value_records.is_empty();
+    let letters = table.coverage.iter().zip(&sets).filter(|(_, set)| has_pairs(set));
+    let letters: CoverageTable = letters.map(|(glyph, _)| GlyphId16::new(glyph.to_u32() as u16)).collect();
+    sets.retain(has_pairs);
+    (table.coverage, table.pair_sets) = (letters.into(), sets);
 }
 
 /// Numbers the kinds without gaps, and returns the old numbers of those that have letters. Kind 0 is every other letter.
