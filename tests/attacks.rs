@@ -338,6 +338,18 @@ fn glyphs_that_browsers_refuse_are_refused() {
     refuses(&change(flags, &[old[start + flags] | 0x80]), Error::Damaged("glyf"));
 }
 
+/// People read the name, so it must not say more than they see.
+#[test]
+fn hidden_characters_in_the_name_are_left_out() {
+    // Isolates, marks for directions, variation selectors, notes between lines, and a word in tags.
+    let hidden =
+        "\u{202e}\u{2066}\u{200f}\u{61c}\u{34f}\u{180e}\u{fe0f}\u{fff9}\u{1d173}\u{e0068}\u{e0069}\u{e0100}\0\u{85}";
+    let text: Vec<u16> = format!("My{hidden} نیم\u{200c}فاصله").encode_utf16().collect();
+    let name = [words(&[0, 1, 18, 3, 1, 0x409, 1, 2 * text.len() as u16, 0]), words(&text)].concat();
+    let font = clean(&with(&[(b"name", name)]), &Options::new()).unwrap();
+    assert_eq!(font.name, "My نیم\u{200c}فاصله");
+}
+
 /// Two parts, of which the second hangs with a point on a point of the first.
 #[test]
 fn parts_that_hang_on_missing_points_are_refused() {
