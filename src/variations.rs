@@ -59,6 +59,7 @@ fn check(data: Table, axes: usize, shared_count: usize, points: usize) -> Option
     const OWN_PEAK: u16 = 0x8000;
     const HAS_RANGE: u16 = 0x4000;
     const OWN_POINTS: u16 = 0x2000;
+    const RESERVED: u16 = 0x1000;
     const NUMBER: u16 = 0xfff;
     let (count, mut body) = (data.u16(0)?, data.size(2)?);
     let mut header = 4;
@@ -74,9 +75,12 @@ fn check(data: Table, axes: usize, shared_count: usize, points: usize) -> Option
         if flags & HAS_RANGE != 0 {
             header += 4 * axes;
         }
+        if flags & RESERVED != 0 {
+            return None;
+        }
         parts.push((size, flags & OWN_POINTS != 0));
     }
-    if header > body {
+    if header != body || count & !(SHARED_POINTS | NUMBER) != 0 {
         return None;
     }
     let mut shared = points;

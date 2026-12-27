@@ -263,7 +263,21 @@ fn changes_of_points_that_do_not_exist_are_refused() {
     let with_more = [glyph(&[1, 0, 0]), b"what is this?".to_vec()].concat();
     let none_or_all = [words(&[1, 10, 2, 0xa000, 0x4000]), vec![0x80, 0]].concat();
     let shared_that_is_missing = [words(&[1, 8, 0, 7]), vec![0; 4]].concat();
-    for changes in [far, twice, without_steps, with_more, none_or_all, shared_that_is_missing] {
+    let body = [1, 0, 0, 0x80, 0x80, 0];
+    let more_between = [words(&[1, 22, 5, 0xa000, 0x4000]), b"what is this".to_vec(), body.to_vec()].concat();
+    let unknown_flag = [words(&[1, 10, 5, 0xb000, 0x4000]), body.to_vec()].concat();
+    let unknown_count_flag = [words(&[0x1001, 10, 5, 0xa000, 0x4000]), body.to_vec()].concat();
+    for changes in [
+        far,
+        twice,
+        without_steps,
+        with_more,
+        none_or_all,
+        shared_that_is_missing,
+        more_between,
+        unknown_flag,
+        unknown_count_flag,
+    ] {
         refuses(&font(&changes), Error::Damaged("gvar"));
     }
 }
