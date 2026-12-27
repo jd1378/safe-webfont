@@ -118,6 +118,29 @@ fn rules_that_take_minutes_to_write_are_refused() {
     refuses(&with(&[(b"GSUB", rules(lookup))]), Error::Damaged("GSUB"));
 }
 
+/// Fonts for Nastaliq have thousands of rules that use the same few lists of glyphs again and again.
+#[test]
+fn rules_that_share_most_of_their_tables_are_fine() {
+    const RULES: u16 = 2000;
+    const LISTS: u16 = 20;
+    // Each rule: ten glyphs that stand beside each other, and no change. The lists come after the last rule.
+    const RULE: u16 = 6 + 2 * 10;
+    let rule = |number: u16| {
+        let list =
+            |place: u16| RULE * (RULES - number) + 6 * ((number / LISTS.pow(u32::from(place % 3)) + place) % LISTS);
+        [words(&[3, 10, 0]), words(&(0..10).map(list).collect::<Vec<_>>())].concat()
+    };
+    let offsets: Vec<u16> = (0..RULES).map(|number| 6 + 2 * RULES + 8 * number).collect();
+    let extension = |number| {
+        let left = 8 * (RULES - number) + RULE * number;
+        words(&[1, 5, 0, left])
+    };
+    let lookup = [words(&[1, 4, 7, 0, RULES]), words(&offsets), (0..RULES).flat_map(extension).collect()].concat();
+    let lists = (0..LISTS).flat_map(|glyph| words(&[1, 1, glyph + 1])).collect();
+    let font = with(&[(b"GSUB", rules([lookup, (0..RULES).flat_map(rule).collect(), lists].concat()))]);
+    clean(&font, &Options::new()).expect("there are few tables to write");
+}
+
 /// Every glyph has the same twenty thousand rules, and all of them are the same long one.
 #[test]
 fn rules_that_take_hours_to_follow_are_refused() {

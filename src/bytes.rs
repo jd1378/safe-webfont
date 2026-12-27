@@ -1,5 +1,7 @@
 //! Numbers in a table, and a limit on how much of it is read.
 
+use std::collections::HashSet;
+
 /// A table from its first byte on. What comes after it in the file can follow. Reading past the end gives nothing.
 #[derive(Clone, Copy)]
 pub struct Table<'a>(pub &'a [u8]);
@@ -36,25 +38,27 @@ impl<'a> Table<'a> {
 pub struct Budget {
     bytes: usize,
     glyphs: usize,
-    tables: usize,
+    /// How many bytes come after the start of each table, which says where it is, and how many are its own.
+    tables: HashSet<(usize, usize)>,
     groups: usize,
+    packing: usize,
 }
 
 /// Every table needs some memory of its own.
 const TABLE: usize = 16;
-/// The most that one of the 325 fonts needs is 2.3 million.
-const MAX_PACKING: usize = 32 << 20;
+/// For all large tables together. Nastaliq fonts need up to 67 million. A hostile one takes about ten seconds.
+const MAX_PACKING: usize = 80 << 20;
 
 impl Budget {
     /// The hungriest of 325 fonts for all kinds of scripts needs a fifth of the bytes, and a tenth of the glyphs.
     pub fn new() -> Self {
-        Self { bytes: 8 << 20, glyphs: 4 << 20, tables: 0, groups: 0 }
+        Self { bytes: 8 << 20, glyphs: 4 << 20, tables: HashSet::new(), groups: 0, packing: MAX_PACKING }
     }
 
     /// The table has this many bytes, and they are paid for.
     pub fn read(&mut self, table: Table, length: usize) -> Option<()> {
         table.0.get(..length)?;
-        self.tables += 1;
+        self.tables.insert((table.0.len(), length));
         self.spend(length + TABLE)
     }
 
@@ -65,7 +69,8 @@ impl Budget {
 
     /// From here on, tables are counted for one large table.
     pub fn start_packing(&mut self) {
-        (self.tables, self.groups) = (0, 0);
+        self.tables.clear();
+        self.groups = 0;
     }
 
     /// Subtables, and whatever has an offset of 32 bits.
@@ -73,9 +78,11 @@ impl Budget {
         self.groups += 1;
     }
 
-    /// `write-fonts` can look at all tables again for every group that it moves.
-    pub fn can_be_packed(&self) -> Option<()> {
-        (self.tables.checked_mul(self.groups)? <= MAX_PACKING).then_some(())
+    /// `write-fonts` can look at all tables again for every group that it moves. It writes a table once, however often it
+    /// is used.
+    pub fn can_be_packed(&mut self) -> Option<()> {
+        self.packing = self.packing.checked_sub(self.tables.len().checked_mul(self.groups)?)?;
+        Some(())
     }
 
     /// A few bytes can stand for all glyphs from one number to another.
