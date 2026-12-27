@@ -131,6 +131,7 @@ fn only_the_wanted_letters_stay() {
     let (few, plain) = cleaned(SHABNAM, &Options::new().keep("سلام".chars()).keep(['A', '漢']));
     assert_eq!(few.characters, "سلامA".chars().collect());
     assert!(few.has("سالم\u{200c}سلام\n"), "what nobody sees is not missing");
+    assert!(few.has("\u{200f}سا\u{ad}لم\u{2069}\u{feff}A\u{fe0f}"), "and neither is what turns text around");
     assert!(few.has("سالم") && !few.has("سلام B") && all.has("سلام B"));
     assert!(few.woff2.len() * 2 < all.woff2.len(), "{} of {}", few.woff2.len(), all.woff2.len());
 
