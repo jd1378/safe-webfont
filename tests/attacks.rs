@@ -245,6 +245,27 @@ fn rules_that_share_most_of_their_tables_are_fine() {
     let lists = (0..LISTS).flat_map(|glyph| words(&[1, 1, glyph + 1])).collect();
     let font = with(&[(b"GSUB", rules([lookup, (0..RULES).flat_map(rule).collect(), lists].concat()))]);
     clean(&font, &Options::new()).expect("there are few tables to write");
+/// If a table of marks is too large, `write-fonts` makes one for each kind of mark, and each gets all the letters.
+#[test]
+fn marks_that_multiply_a_list_of_letters_are_refused() {
+    const KINDS: u16 = 4000;
+    const LETTERS: u16 = 32_750;
+    const MOVED: u16 = 14_000;
+    // Four subtables that share bytes here, but not when they are written, so nothing fits without new tables.
+    let header = |number: u16| words(&[2, 2 * MOVED + 8 * (4 - number), 4, MOVED]);
+    let distances =
+        [(0..MOVED).flat_map(|number| (7 * (number % 4000)).to_be_bytes()).collect(), words(&[2, 1, 1, MOVED, 0])];
+    let single = [words(&[1, 0, 4, 14, 22, 30, 38]), (0..4).flat_map(header).collect(), distances.concat()].concat();
+
+    // One mark of each kind, and no place for any of them.
+    let marks: Vec<u8> = (0..KINDS).flat_map(|kind| words(&[kind, 2 + 4 * KINDS])).collect();
+    let marks = [words(&[KINDS]), marks, words(&[1, 5, 5])].concat();
+    let letters = [words(&[1, LETTERS]), (0..LETTERS).flat_map(|letter| (2 * letter).to_be_bytes()).collect()].concat();
+    let table =
+        [words(&[1, 14, 24 + marks.len() as u16, KINDS, 24, 12, 0, 2, 1, 1, KINDS, 0]), marks, letters].concat();
+    let extension = [words(&[9, 0, 1, 8, 1, 4]), longs([8]), table].concat();
+    let lookups = [words(&[2, 6, 6 + single.len() as u16]), single, extension].concat();
+    refuses(&with(&[(b"GPOS", rules(lookups))]), Error::Damaged("GPOS"));
 }
 
 /// Every glyph has the same twenty thousand rules, and all of them are the same long one.
