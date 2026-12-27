@@ -110,7 +110,12 @@ pub fn rebuild(file: &[u8], keep: Option<&BTreeSet<char>>) -> Result<Webfont, Er
     add(&mut new, &os2)?;
     add(&mut new, &cmap)?;
     add(&mut new, &names(&texts))?;
-    add(&mut new, &new_glyf)?;
+    if movable.iter().all(|parts| *parts == 0) {
+        // Browsers refuse a font without a single byte here, also if it has only a space to show.
+        new.add_raw(Glyf::TAG, vec![0]);
+    } else {
+        add(&mut new, &new_glyf)?;
+    }
     add(&mut new, &new_loca)?;
     let post = font.post().unwrap_or_default();
     add(

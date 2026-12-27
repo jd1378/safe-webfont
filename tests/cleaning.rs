@@ -282,6 +282,18 @@ fn characters_keep_the_forms_that_a_selector_gives_them() {
     assert_eq!(outline(&new, 21), (Vec::new(), 0), "nothing leads to this one");
 }
 
+/// Chrome says "glyf: zero-length table".
+#[test]
+fn a_font_with_only_a_space_is_not_empty() {
+    let mut head = FontRef::new(BLAKA).unwrap().table_data(Tag::new(b"head")).unwrap().as_bytes().to_vec();
+    head[51] = 0;
+    let count = usize::from(FontRef::new(BLAKA).unwrap().maxp().unwrap().num_glyphs());
+    let space = cmap(&[characters(3, 1, &[(' ', 1)])]);
+    let font = with(&[(b"head", head), (b"loca", vec![0; 2 * count + 2]), (b"cmap", space)]);
+    let (_, new) = cleaned(&font, &Options::new());
+    assert!(!FontRef::new(&new).unwrap().glyf().unwrap().offset_data().is_empty());
+}
+
 #[test]
 fn characters_that_only_have_colours_are_left_out() {
     let old = FontRef::new(BLAKA).unwrap();
