@@ -338,6 +338,15 @@ fn glyphs_that_browsers_refuse_are_refused() {
     refuses(&change(flags, &[old[start + flags] | 0x80]), Error::Damaged("glyf"));
 }
 
+/// The short table is for PostScript outlines, and does not say how large the glyphs are.
+#[test]
+fn a_short_table_of_sizes_becomes_a_full_one() {
+    let count = FontRef::new(BLAKA).unwrap().maxp().unwrap().num_glyphs();
+    let font = clean(&with(&[(b"maxp", words(&[0, 0x5000, count]))]), &Options::new()).unwrap();
+    let full = clean(BLAKA, &Options::new()).unwrap();
+    assert!(font == full);
+}
+
 /// Of three kinds of marks, the one in the middle has no mark. The places for it have to go in every row.
 #[test]
 fn kinds_of_marks_without_marks_leave_no_gap() {

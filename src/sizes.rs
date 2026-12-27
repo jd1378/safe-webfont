@@ -109,7 +109,7 @@ impl<'a> Sizes<'a> {
             (&mut maxp.max_component_elements, largest(true, |size| size.parts)),
             (&mut maxp.max_component_depth, largest(true, |size| size.depth)),
         ] {
-            *field = field.map(|_| number);
+            *field = Some(number);
         }
     }
 }

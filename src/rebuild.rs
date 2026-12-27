@@ -388,9 +388,9 @@ fn outlines(
     Ok((new_glyf, new_loca, format, movable))
 }
 
-/// Says that the font brings no code for hinting.
+/// Says that the font brings no code for hinting. A short table, which is only for PostScript outlines, gets longer.
 fn without_code(maxp: &mut Maxp) {
-    maxp.max_zones = maxp.max_zones.map(|_| 1);
+    maxp.max_zones = Some(1);
     for field in [
         &mut maxp.max_twilight_points,
         &mut maxp.max_storage,
@@ -399,7 +399,7 @@ fn without_code(maxp: &mut Maxp) {
         &mut maxp.max_stack_elements,
         &mut maxp.max_size_of_instructions,
     ] {
-        *field = field.map(|_| 0);
+        *field = Some(0);
     }
 }
 
