@@ -111,8 +111,8 @@ It stands on [write-fonts and read-fonts](https://github.com/googlefonts/fontati
 Every release is built and published by [GitHub Actions](.github/workflows/release.yml), never from somebody's computer. The `.crate` file has a signed attestation that names the commit and the workflow it was built from, and another one for the list of its dependencies (SBOM). To check the file that crates.io serves:
 
 ```sh
-curl -fLO https://static.crates.io/crates/safe-webfont/safe-webfont-1.0.0.crate
-gh attestation verify safe-webfont-1.0.0.crate --repo jd1378/safe-webfont --signer-workflow jd1378/safe-webfont/.github/workflows/release.yml --source-ref refs/tags/v1.0.0
+curl -fLO https://static.crates.io/crates/safe-webfont/safe-webfont-1.0.1.crate
+gh attestation verify safe-webfont-1.0.1.crate --repo jd1378/safe-webfont --signer-workflow jd1378/safe-webfont/.github/workflows/release.yml --source-ref refs/tags/v1.0.1
 ```
 
 Add `--predicate-type https://cyclonedx.org/bom` to check the list of dependencies. It is also attached to the [release on GitHub](https://github.com/jd1378/safe-webfont/releases).

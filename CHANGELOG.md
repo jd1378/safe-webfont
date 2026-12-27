@@ -4,8 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The bytes of a cleaned font are not part of what a version number promises: a new version of this crate, or of one it uses, can write the same font a little differently. A release may also refuse files that would do harm.
 
-## [Unreleased]
+## [1.0.1] - 2026-12-27
 
+Please update: with 1.0.0, a small harmful file can still crash the program that cleans it, or keep it busy for half a minute.
+
+- Refuses versions 1.2 of `GSUB` and `GPOS`, version 1.1 of the forms that depend on the weight, and version 2 of `avar` before anything in them is copied. They could ask for gigabytes of memory, or nest so deep that the program ended.
+- Refuses rules in so many pieces that writing them takes very long.
+- Refuses a list of changed points that some readers take for no points and others for all.
+- Fixes marks at wrong places, or a font refused by its own reader, when a kind of marks has no mark in it.
 - Writes WOFF2 with code of its own instead of the crate `ttf2woff2`, which leaves four crates fewer to trust. The files stay the same to the last byte.
 
 ## [1.0.0] - 2026-12-27

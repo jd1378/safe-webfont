@@ -1,6 +1,6 @@
 [package]
 name = "safe-webfont"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Turns a font file that somebody uploaded into a small, safe WOFF2: every table is read and written anew, code and unused letters are left out"
